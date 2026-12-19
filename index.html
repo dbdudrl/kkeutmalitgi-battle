@@ -616,8 +616,12 @@
     (function () {
       const ALL_LIST = window.GUEL_WORDS_STR ? window.GUEL_WORDS_STR.split("|") : [];
       const DICT_SET = new Set();
+      const IKKI_MUST_ATTACK = window.IKKI_MUST_ATTACK || {};
       const IKKI_ATTACK = window.IKKI_ATTACK || {};
+      const IKKI_DEFENSE = window.IKKI_DEFENSE || {};
       const IKKI_ROUTE = window.IKKI_ROUTE || {};
+      const IKKI_RARE_ROUTE = window.IKKI_RARE_ROUTE || {};
+      const IKKI_LOOP = window.IKKI_LOOP || {};
 
       const BY_FIRST = Object.create(null);
       const BY_LAST = Object.create(null);
@@ -902,12 +906,21 @@
           return { word: pick.w, note: `중급 압박 (후속 ${pick.cnt}개)` };
         }
 
-        // hard: Unbeatable-tier Engine AI
-        // 1) Immediate IKKI_ATTACK (ANY depth: 1, 2, 3, 4... smallest depth first!)
+        // hard: Full ikki.app Hard AI (필수공격 → 공격 → 방어 → 주요루트 → 희귀루트 → 돌림 → 압박)
         if (aiRule === "guel" || aiRule === "norule") {
           const target = prevWord[prevWord.length - 1];
           const alt = getDueum(target);
           const charsToTry = alt ? [target, alt] : [target];
+
+          // 1) IKKI_MUST_ATTACK (필수 공격 단어)
+          for (let ci = 0; ci < charsToTry.length; ci++) {
+            const mw = IKKI_MUST_ATTACK[charsToTry[ci]];
+            if (mw && !usedSet.has(mw) && DICT_SET.has(mw)) {
+              return { word: mw, note: "이끼 엔진 필수 공격!" };
+            }
+          }
+
+          // 2) IKKI_ATTACK (전체 공격 단어, smallest depth first)
           let bestAttack = null;
           for (let ci = 0; ci < charsToTry.length; ci++) {
             const infos = IKKI_ATTACK[charsToTry[ci]] || [];
@@ -928,12 +941,50 @@
             return { word: pick, note: label };
           }
 
-          // 2) IKKI_ROUTE (주요 루트 단어)
+          // 3) IKKI_DEFENSE (방어 단어, highest depth = longest survival first!)
+          let bestDef = null;
+          for (let ci = 0; ci < charsToTry.length; ci++) {
+            const infos = IKKI_DEFENSE[charsToTry[ci]] || [];
+            for (let ii = 0; ii < infos.length; ii++) {
+              const [depth, words] = infos[ii];
+              const avail = words.filter((w) => !usedSet.has(w) && DICT_SET.has(w));
+              if (avail.length > 0) {
+                if (!bestDef || depth > bestDef.depth) {
+                  bestDef = { depth, words: avail };
+                }
+                break;
+              }
+            }
+          }
+          if (bestDef) {
+            const pick = bestDef.words[Math.floor(Math.random() * bestDef.words.length)];
+            return { word: pick, note: `이끼 엔진 최장 방어 (깊이 ${bestDef.depth})` };
+          }
+
+          // 4) IKKI_ROUTE (주요 루트 단어)
           for (let ci = 0; ci < charsToTry.length; ci++) {
             const rWords = (IKKI_ROUTE[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
             if (rWords.length > 0) {
               const pick = rWords[Math.floor(Math.random() * rWords.length)];
               return { word: pick, note: "이끼 엔진 주요 루트 단어" };
+            }
+          }
+
+          // 5) IKKI_RARE_ROUTE (희귀 루트 단어)
+          for (let ci = 0; ci < charsToTry.length; ci++) {
+            const rrWords = (IKKI_RARE_ROUTE[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
+            if (rrWords.length > 0) {
+              const pick = rrWords[Math.floor(Math.random() * rrWords.length)];
+              return { word: pick, note: "이끼 엔진 희귀 루트 단어" };
+            }
+          }
+
+          // 6) IKKI_LOOP (돌림 단어)
+          for (let ci = 0; ci < charsToTry.length; ci++) {
+            const lWords = (IKKI_LOOP[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
+            if (lWords.length > 0) {
+              const pick = lWords[Math.floor(Math.random() * lWords.length)];
+              return { word: pick, note: "이끼 엔진 돌림 단어" };
             }
           }
         }
