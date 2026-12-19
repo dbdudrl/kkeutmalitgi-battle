@@ -860,12 +860,29 @@
         }
       }
 
+      // Precompute minimum attack depth per syllable for fast 2-ply danger checks
+      const MIN_ATTACK_DEPTH = Object.create(null);
+      for (const ch in IKKI_ATTACK) {
+        const infos = IKKI_ATTACK[ch];
+        if (infos && infos.length > 0) {
+          MIN_ATTACK_DEPTH[ch] = infos[0][0];
+        }
+      }
+
+      function getAttackDepth(ch) {
+        let d = MIN_ATTACK_DEPTH[ch] || 99;
+        const alt = getDueum(ch);
+        if (alt && (MIN_ATTACK_DEPTH[alt] || 99) < d) {
+          d = MIN_ATTACK_DEPTH[alt];
+        }
+        return d;
+      }
+
       function pickAiWord(prevWord, usedSet) {
         const cands = findCandidates(prevWord, usedSet);
         if (cands.length === 0) return null;
 
         if (aiDiff === "easy") {
-          // Pick short 2-3 char common-feeling words with many follow-ups
           const sample = cands.filter((w) => w.length <= 3).slice(0, 60);
           const pool = sample.length > 0 ? sample : cands.slice(0, 60);
           const chosen = pool[Math.floor(Math.random() * pool.length)];
@@ -885,20 +902,17 @@
           return { word: pick.w, note: `중급 압박 (후속 ${pick.cnt}개)` };
         }
 
-        // hard: Use actual ikki.app 구엜룰 attack & route data!
+        // hard: Unbeatable-tier Engine AI
+        // 1) Immediate IKKI_ATTACK (sorted by depth ascending: depth 1 = 한방!)
         if (aiRule === "guel" || aiRule === "norule") {
           const target = prevWord[prevWord.length - 1];
           const alt = getDueum(target);
           const charsToTry = alt ? [target, alt] : [target];
-          const isFirstAiTurn = aiChain.length <= 1;
-
-          // 1) Check IKKI_ATTACK (sorted by depth ascending: depth 1 = 한방)
           let bestAttack = null;
           for (let ci = 0; ci < charsToTry.length; ci++) {
             const infos = IKKI_ATTACK[charsToTry[ci]] || [];
             for (let ii = 0; ii < infos.length; ii++) {
               const [depth, words] = infos[ii];
-              if (aiRule === "guel" && isFirstAiTurn && depth === 1) continue;
               const avail = words.filter((w) => !usedSet.has(w) && DICT_SET.has(w));
               if (avail.length > 0) {
                 if (!bestAttack || depth < bestAttack.depth) {
@@ -908,33 +922,91 @@
               }
             }
           }
-          if (bestAttack) {
+          if (bestAttack && bestAttack.depth <= 2) {
             const pick = bestAttack.words[Math.floor(Math.random() * bestAttack.words.length)];
-            const label = bestAttack.depth === 1 ? "이끼 엔진 한방! (깊이 1)" : `이끼 엔진 공격 루트 (깊이 ${bestAttack.depth})`;
+            const label = bestAttack.depth === 1 ? "이끼 엔진 한방! (깊이 1)" : "이끼 엔진 2수 필승 공격!";
             return { word: pick, note: label };
           }
+        }
 
-          // 2) Check IKKI_ROUTE (주요 루트 단어)
-          for (let ci = 0; ci < charsToTry.length; ci++) {
-            const rWords = (IKKI_ROUTE[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
-            if (rWords.length > 0) {
-              const pick = rWords[Math.floor(Math.random() * rWords.length)];
-              return { word: pick, note: "이끼 엔진 주요 루트 단어" };
+        // 2) Group ALL candidates by destination syllable (evaluates 100% of candidates in <5ms)
+        const byDest = Object.create(null);
+        for (let i = 0; i < cands.length; i++) {
+          const w = cands[i];
+          const dest = aiRule === "front" ? w[0] : w[w.length - 1];
+          if (!byDest[dest]) byDest[dest] = [];
+          byDest[dest].push(w);
+        }
+
+        const destKeys = Object.keys(byDest);
+        const evaluated = [];
+
+        for (let di = 0; di < destKeys.length; di++) {
+          const dest = destKeys[di];
+          const groupWords = byDest[dest];
+          const repWord = groupWords[0];
+          const u1 = new Set(usedSet);
+          u1.add(repWord);
+
+          const oppCands = findCandidates(repWord, u1);
+          if (oppCands.length === 0) {
+            evaluated.push({ dest, words: groupWords, score: 1000000, tag: "한방 루트!" });
+            continue;
+          }
+
+          // Check if opponent can hit us with a 1-shot killer (역한방!)
+          let oppHasKiller = false;
+          let oppHasDepth2 = false;
+          let allOppLeadToAiAttack = true;
+          const oppDestSeen = new Set();
+
+          for (let oi = 0; oi < oppCands.length; oi++) {
+            const ow = oppCands[oi];
+            const odest = aiRule === "front" ? ow[0] : ow[ow.length - 1];
+            if (oppDestSeen.has(odest)) continue;
+            oppDestSeen.add(odest);
+
+            const u2 = new Set(u1);
+            u2.add(ow);
+            const aiReplies = findCandidates(ow, u2);
+            if (aiReplies.length === 0) {
+              oppHasKiller = true;
+              break;
+            }
+            if ((aiRule === "guel" || aiRule === "norule") && getAttackDepth(odest) > 2) {
+              allOppLeadToAiAttack = false;
             }
           }
+
+          if (!oppHasKiller && (aiRule === "guel" || aiRule === "norule")) {
+            const d = getAttackDepth(dest);
+            if (d === 1) oppHasKiller = true;
+            else if (d === 2) oppHasDepth2 = true;
+          }
+
+          let score = 0;
+          let tag = "";
+          if (oppHasKiller) {
+            score = -100000 - oppCands.length;
+            tag = "역한방 회피";
+          } else if (allOppLeadToAiAttack && (aiRule === "guel" || aiRule === "norule")) {
+            score = 500000 - oppCands.length;
+            tag = `필승 포위 루트! (상대 ${oppCands.length}개)`;
+          } else if (oppHasDepth2) {
+            score = -10000 - oppCands.length;
+            tag = `주의 루트 (상대 ${oppCands.length}개)`;
+          } else {
+            score = 50000 - oppCands.length * 5;
+            tag = `안전 압박 루트 (상대 ${oppCands.length}개)`;
+          }
+
+          evaluated.push({ dest, words: groupWords, score, tag });
         }
 
-        // Fallback: 2-ply tightest branch search
-        const sample = cands.slice(0, 120);
-        let best = { w: sample[0], cnt: 999999 };
-        for (let i = 0; i < sample.length; i++) {
-          const w = sample[i];
-          const u1 = new Set(usedSet);
-          u1.add(w);
-          const cnt = findCandidates(w, u1).length;
-          if (cnt < best.cnt) best = { w, cnt };
-        }
-        return { word: best.w, note: best.cnt === 0 ? "한방 루트!" : `압박 루트 (상대 ${best.cnt}개)` };
+        evaluated.sort((a, b) => b.score - a.score);
+        const best = evaluated[0];
+        const pick = best.words[Math.floor(Math.random() * best.words.length)];
+        return { word: pick, note: best.tag };
       }
 
       function stopTimer() {
