@@ -1044,6 +1044,9 @@
       let timerEnabled = true;
       // 체스 클록: 각 플레이어는 20초 뱅크로 시작해, 자기 차례에 쓴 시간만큼만 줄어든다.
       const AI_BANK_MS = 20000;
+      // 차례가 넘어갈 때 남은 시간이 0보다 크면 최소 이 값(5초)까지는 보장한다.
+      // (단, 차례 도중 남은 시간을 0까지 다 쓰면 그대로 시간 초과 패배)
+      const MIN_TURN_MS = 5000;
       let aiUserLeftMs = AI_BANK_MS;
       let aiBotLeftMs = AI_BANK_MS;
       let aiTurnStartedAt = 0;
@@ -1537,6 +1540,8 @@
           return;
         }
         // 이번 차례는 남은 시간(aiUserLeftMs)에서 이어서 실시간으로 줄어든다 (20초로 리셋하지 않음)
+        // 차례 시작 시에는 최소 MIN_TURN_MS(5초) 이상 보장
+        aiUserLeftMs = Math.max(MIN_TURN_MS, aiUserLeftMs);
         aiTurnStartedAt = Date.now();
         updateAiClocks(aiUserLeftMs);
         updateAiTimerBar(aiUserLeftMs);
@@ -1653,7 +1658,8 @@
         if (wasOn && aiTurn === "me" && aiChain.length > 0 && aiTurnStartedAt) {
           // 끄기 전에 이번 차례에 쓴 시간을 남은 시간에서 정산
           const elapsed = Math.max(0, Date.now() - aiTurnStartedAt);
-          aiUserLeftMs = Math.max(0, aiUserLeftMs - elapsed);
+          const leftAfter = Math.max(0, aiUserLeftMs - elapsed);
+          aiUserLeftMs = leftAfter > 0 ? Math.max(MIN_TURN_MS, leftAfter) : 0;
           aiTurnStartedAt = 0;
         }
         timerEnabled = !timerEnabled;
@@ -1732,14 +1738,16 @@
         if (timerEnabled && aiTurn === "me" && aiChain.length > 0 && aiTurnStartedAt) {
           const elapsed = Math.max(0, Date.now() - aiTurnStartedAt);
           const left = Math.max(0, aiUserLeftMs - elapsed);
-          aiUserLeftMs = left;
           if (left <= 0) {
             stopTimer();
             aiTurnStartedAt = 0;
+            aiUserLeftMs = 0;
             updateAiClocks(0);
             endAiGame("ai", "시간 초과! 아쉽지만 AI가 이겼어요.");
             return;
           }
+          // 유효한 단어를 냈으니 다음 차례는 최소 MIN_TURN_MS(5초)에서 시작
+          aiUserLeftMs = Math.max(MIN_TURN_MS, left);
         }
         aiTurnStartedAt = 0;
 
@@ -1757,7 +1765,9 @@
           // AI 차례에 실제로 쓴 시간만큼 AI의 남은 시간에서 차감
           if (timerEnabled) {
             const botElapsed = Math.max(0, Date.now() - (aiBotTurnStartedAt || Date.now()));
-            aiBotLeftMs = Math.max(0, aiBotLeftMs - botElapsed);
+            const botLeft = Math.max(0, aiBotLeftMs - botElapsed);
+            // AI 차례 도중 0이 되면 그대로 시간 초과, 0보다 크면 다음 차례를 위해 최소 5초 보장
+            aiBotLeftMs = botLeft > 0 ? Math.max(MIN_TURN_MS, botLeft) : 0;
           }
           aiBotTurnStartedAt = 0;
           if (timerEnabled && aiBotLeftMs <= 0) {
@@ -1909,10 +1919,13 @@
         if (!m || m.status !== "playing" || !m.timer_enabled || !m.turn_deadline) return;
         const remaining = Math.max(0, m.turn_deadline - Date.now());
         const curId = m.turn_user_id;
+        const settled = Math.min(matchPlayerLeftMs(m, curId), remaining);
+        // 차례 도중 0이 되면 그대로 0(시간 초과), 0보다 크면 다음 차례는 최소 MIN_TURN_MS(5초)에서 시작
+        const bank = settled > 0 ? Math.max(MIN_TURN_MS, settled) : 0;
         if (m.player1 && m.player1.id === curId) {
-          m.p1_left_ms = Math.min(matchPlayerLeftMs(m, curId), remaining);
+          m.p1_left_ms = bank;
         } else {
-          m.p2_left_ms = Math.min(matchPlayerLeftMs(m, curId), remaining);
+          m.p2_left_ms = bank;
         }
       }
 
@@ -2212,7 +2225,8 @@
         if (!onlineMatch) { p2pDeadlineAt = 0; return; }
         if (onlineMatch.status === "playing" && onlineMatch.timer_enabled) {
           // 다음 차례 플레이어의 남은 시간(p1_left_ms/p2_left_ms)에서 이어서 카운트다운 (20초로 리셋하지 않음)
-          const bank = Math.max(0, matchPlayerLeftMs(onlineMatch, onlineMatch.turn_user_id));
+          // 차례 시작 시에는 최소 MIN_TURN_MS(5초) 이상 보장
+          const bank = Math.max(MIN_TURN_MS, matchPlayerLeftMs(onlineMatch, onlineMatch.turn_user_id));
           onlineMatch.turn_deadline = Date.now() + bank;
           p2pDeadlineAt = onlineMatch.turn_deadline;
         } else {
