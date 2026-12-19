@@ -98,7 +98,7 @@
 
     .mode-tabs {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: 1fr 1fr 1fr;
       background: var(--surface-muted);
       padding: 4px;
       border-radius: 14px;
@@ -459,6 +459,61 @@
       border-radius: 12px;
     }
 
+    .dict-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .dict-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 55vh;
+      overflow-y: auto;
+    }
+    .dict-item {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dict-item-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .dict-word {
+      font-weight: 800;
+      font-size: 16px;
+    }
+    .dict-badges {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .badge-kill { background: #ef4444; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
+    .badge-atk { background: #f97316; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
+    .badge-route { background: #8b5cf6; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
+    .badge-def { background: #3b82f6; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
+    .badge-norm { background: var(--surface); color: var(--muted); border: 1px solid var(--border); font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; }
+    .dict-def-box {
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text);
+      border-top: 1px dashed var(--border);
+      padding-top: 6px;
+    }
+
     .hidden { display: none !important; }
   </style>
 </head>
@@ -472,6 +527,7 @@
     <div class="mode-tabs" role="tablist">
       <button class="mode-btn active" id="tabAi" type="button">AI 대결</button>
       <button class="mode-btn" id="tabOnline" type="button">온라인 대전</button>
+      <button class="mode-btn" id="tabDict" type="button">사전 연습</button>
     </div>
 
     <!-- AI MODE -->
@@ -608,6 +664,27 @@
         <input class="word-input" id="onInput" type="text" placeholder="내 차례에 단어를 입력하세요" autocomplete="off" />
         <button class="btn btn-primary" id="onSubmitBtn" type="submit">내기</button>
       </form>
+    </section>
+
+    <!-- DICTIONARY PRACTICE MODE -->
+    <section id="dictSection" class="hidden" style="display:flex; flex-direction:column; gap:12px; flex:1;">
+      <div class="dict-card">
+        <div style="font-size:13px; color:var(--muted); line-height:1.4;">
+          게임 중이 아닐 때만 열 수 있어요. 한방·공격 → 루트·돌림 → 방어 → 일반 단어 순으로 보여주고, 단어를 누르면 뜻도 바로 볼 수 있어요.
+        </div>
+        <form id="dictForm" style="display:flex; gap:8px;">
+          <input id="dictInput" class="word-input" type="text" placeholder="음절이나 단어 검색 (예: 창, 준, 견)" autocomplete="off" />
+          <button class="send-btn" type="submit">검색</button>
+        </form>
+        <div class="chip-row" id="dictFilterRow">
+          <button class="chip active" data-df="all" type="button">전체 (공격우선)</button>
+          <button class="chip" data-df="atk" type="button">한방·공격</button>
+          <button class="chip" data-df="route" type="button">루트·돌림</button>
+          <button class="chip" data-df="def" type="button">방어</button>
+        </div>
+        <div id="dictMeta" style="font-size:12px; color:var(--muted);"></div>
+      </div>
+      <div class="dict-list" id="dictList"></div>
     </section>
   </div>
 
@@ -771,25 +848,57 @@
       // ---- Mode Switching ----
       const tabAi = document.getElementById("tabAi");
       const tabOnline = document.getElementById("tabOnline");
+      const tabDict = document.getElementById("tabDict");
       const aiSection = document.getElementById("aiSection");
       const onlineSection = document.getElementById("onlineSection");
+      const dictSection = document.getElementById("dictSection");
       let currentMode = "ai";
+
+      function isGameInProgress() {
+        const aiPlaying = (!aiGameOver && aiChain.length > 0);
+        const onPlaying = (typeof onlineMatch !== "undefined" && onlineMatch && onlineMatch.status === "playing");
+        return aiPlaying || onPlaying;
+      }
 
       tabAi.addEventListener("click", () => {
         currentMode = "ai";
         tabAi.classList.add("active");
         tabOnline.classList.remove("active");
+        tabDict.classList.remove("active");
         aiSection.classList.remove("hidden");
         onlineSection.classList.add("hidden");
+        dictSection.classList.add("hidden");
       });
 
       tabOnline.addEventListener("click", () => {
         currentMode = "online";
         tabOnline.classList.add("active");
         tabAi.classList.remove("active");
+        tabDict.classList.remove("active");
         onlineSection.classList.remove("hidden");
         aiSection.classList.add("hidden");
+        dictSection.classList.add("hidden");
         fetchOnlineState();
+      });
+
+      tabDict.addEventListener("click", () => {
+        if (isGameInProgress()) {
+          if (currentMode === "ai") {
+            aiFeedback.className = "feedback-msg";
+            aiFeedback.textContent = "게임 진행 중에는 사전을 열 수 없어요! 판이 끝난 뒤 연습해 주세요.";
+          } else if (currentMode === "online") {
+            onFeedback.className = "feedback-msg";
+            onFeedback.textContent = "대전 진행 중에는 사전을 열 수 없어요! 판이 끝난 뒤 연습해 주세요.";
+          }
+          return;
+        }
+        currentMode = "dict";
+        tabDict.classList.add("active");
+        tabAi.classList.remove("active");
+        tabOnline.classList.remove("active");
+        dictSection.classList.remove("hidden");
+        aiSection.classList.add("hidden");
+        onlineSection.classList.add("hidden");
       });
 
       // ---- AI Battle Logic ----
@@ -1670,6 +1779,151 @@
 
       renderOnline();
       fetchOnlineState();
+
+      // ---- Dictionary Practice Logic ----
+      const dictInput = document.getElementById("dictInput");
+      const dictList = document.getElementById("dictList");
+      const dictMeta = document.getElementById("dictMeta");
+      let dictFilter = "all";
+
+      const WORD_RANK = new Map();
+      for (const ch in IKKI_MUST_ATTACK) {
+        const w = IKKI_MUST_ATTACK[ch];
+        if (w) WORD_RANK.set(w, { tier: 1, badge: "필수공격", cls: "badge-kill", sub: 0 });
+      }
+      for (const ch in IKKI_ATTACK) {
+        const infos = IKKI_ATTACK[ch] || [];
+        for (const [depth, ws] of infos) {
+          for (const w of ws) {
+            const prev = WORD_RANK.get(w);
+            if (!prev || depth < (prev.sub || 99)) {
+              WORD_RANK.set(w, {
+                tier: depth === 1 ? 0 : 2,
+                badge: depth === 1 ? "한방" : `공격 ${depth}수`,
+                cls: depth === 1 ? "badge-kill" : "badge-atk",
+                sub: depth
+              });
+            }
+          }
+        }
+      }
+      for (const ch in IKKI_ROUTE) {
+        for (const w of IKKI_ROUTE[ch] || []) {
+          if (!WORD_RANK.has(w)) WORD_RANK.set(w, { tier: 3, badge: "주요루트", cls: "badge-route", sub: 0 });
+        }
+      }
+      for (const ch in IKKI_RARE_ROUTE) {
+        for (const w of IKKI_RARE_ROUTE[ch] || []) {
+          if (!WORD_RANK.has(w)) WORD_RANK.set(w, { tier: 4, badge: "희귀루트", cls: "badge-route", sub: 0 });
+        }
+      }
+      for (const ch in IKKI_LOOP) {
+        for (const w of IKKI_LOOP[ch] || []) {
+          if (!WORD_RANK.has(w)) WORD_RANK.set(w, { tier: 5, badge: "돌림", cls: "badge-route", sub: 0 });
+        }
+      }
+      for (const ch in IKKI_DEFENSE) {
+        for (const [depth, ws] of IKKI_DEFENSE[ch] || []) {
+          for (const w of ws) {
+            if (!WORD_RANK.has(w)) {
+              WORD_RANK.set(w, { tier: 6, badge: `방어 ${depth}수`, cls: "badge-def", sub: -depth });
+            }
+          }
+        }
+      }
+
+      function renderDictSearch() {
+        const q = dictInput.value.trim();
+        dictList.innerHTML = "";
+        if (!q) {
+          dictMeta.textContent = "예: '창', '준', '견'을 입력하면 한방·공격 → 루트 → 방어 → 일반 순으로 정렬해 드려요.";
+          return;
+        }
+        let matches = [];
+        if (q.length === 1) {
+          const alt = getDueum(q);
+          const l1 = BY_FIRST[q] || [];
+          const l2 = alt ? (BY_FIRST[alt] || []) : [];
+          matches = l1.concat(l2);
+        } else {
+          for (let i = 0; i < ALL_LIST.length; i++) {
+            if (ALL_LIST[i].includes(q)) matches.push(ALL_LIST[i]);
+          }
+        }
+
+        const scored = [];
+        for (let i = 0; i < matches.length; i++) {
+          const w = matches[i];
+          const info = WORD_RANK.get(w) || { tier: 7, badge: "일반/패배", cls: "badge-norm", sub: 0 };
+          if (dictFilter === "atk" && info.tier > 2) continue;
+          if (dictFilter === "route" && (info.tier < 3 || info.tier > 5)) continue;
+          if (dictFilter === "def" && info.tier !== 6) continue;
+          const nextCh = w[w.length - 1];
+          const nextAlt = getDueum(nextCh);
+          const oppCount = (BY_FIRST[nextCh] ? BY_FIRST[nextCh].length : 0) + (nextAlt && BY_FIRST[nextAlt] ? BY_FIRST[nextAlt].length : 0);
+          scored.push({ w, info, oppCount });
+        }
+
+        scored.sort((a, b) => {
+          if (a.info.tier !== b.info.tier) return a.info.tier - b.info.tier;
+          if (a.info.sub !== b.info.sub) return a.info.sub - b.info.sub;
+          return a.oppCount - b.oppCount;
+        });
+
+        dictMeta.textContent = `총 ${scored.length.toLocaleString()}개 (상위 60개 표시 · 누르면 뜻 보기)`;
+        const top = scored.slice(0, 60);
+        for (const item of top) {
+          const el = document.createElement("div");
+          el.className = "dict-item";
+          el.innerHTML = `
+            <div class="dict-item-head">
+              <span class="dict-word">${item.w}</span>
+              <div class="dict-badges">
+                <span class="${item.info.cls}">${item.info.badge}</span>
+                <span class="badge-norm">후속 ${item.oppCount.toLocaleString()}개</span>
+              </div>
+            </div>
+            <div class="dict-def-box hidden">뜻 불러오는 중...</div>
+          `;
+          el.addEventListener("click", async () => {
+            const box = el.querySelector(".dict-def-box");
+            if (!box.classList.contains("hidden")) {
+              box.classList.add("hidden");
+              return;
+            }
+            box.classList.remove("hidden");
+            if (box.dataset.loaded) return;
+            try {
+              const res = await fetch("api/define?word=" + encodeURIComponent(item.w));
+              if (!res.ok) throw new Error("no backend");
+              const data = await res.json();
+              if (data.ok && data.meanings && data.meanings.length > 0) {
+                box.innerHTML = data.meanings.map((m, idx) => `${idx + 1}. ${m}`).join("<br>");
+              } else {
+                box.innerHTML = `<a href="https://ko.dict.naver.com/#/search?query=${encodeURIComponent(item.w)}" target="_blank" rel="noopener">네이버 국어사전에서 뜻 보기 ↗</a>`;
+              }
+              box.dataset.loaded = "1";
+            } catch (_) {
+              box.innerHTML = `<a href="https://ko.dict.naver.com/#/search?query=${encodeURIComponent(item.w)}" target="_blank" rel="noopener">네이버 국어사전에서 뜻 보기 ↗</a>`;
+              box.dataset.loaded = "1";
+            }
+          });
+          dictList.appendChild(el);
+        }
+      }
+
+      document.getElementById("dictForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        renderDictSearch();
+      });
+      document.querySelectorAll("#dictFilterRow .chip").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("#dictFilterRow .chip").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          dictFilter = btn.dataset.df;
+          renderDictSearch();
+        });
+      });
     })();
   </script>
 </body>
