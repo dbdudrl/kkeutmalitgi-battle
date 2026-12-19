@@ -1,0 +1,1369 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>끝말잇기 대전</title>
+  <style>
+    /*
+      Three things this page could be:
+      1. A dark neon arcade cabinet with glowing cyan/amber word blocks
+      2. A traditional cedar wood Go board with ink-black and ivory stones
+      3. A bright tactile Korean word-tile tabletop (#F8F5EE warm ivory board,
+         #18181B deep ink, #E5484D coral-red & #2563EB cobalt player badges,
+         and 3D-beveled word tiles that snap onto the chain)
+      Chosen: #3 — Tactile Korean Word-Tile Tabletop.
+    */
+    :root {
+      --bg: #F8F5EE;
+      --surface: #FFFFFF;
+      --surface-muted: #EFEAE0;
+      --ink: #18181B;
+      --ink-sub: #52525B;
+      --border: #DFD8CA;
+      --p1: #2563EB;
+      --p1-soft: #DBEAFE;
+      --p2: #E5484D;
+      --p2-soft: #FFE4E6;
+      --accent: #0D9488;
+      --accent-soft: #CCFBF1;
+      --tile-shadow: 0 3px 0 #D4CBB8;
+      --radius: 16px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #13151B;
+        --surface: #1D202A;
+        --surface-muted: #262A36;
+        --ink: #F4F4F5;
+        --ink-sub: #A1A1AA;
+        --border: #323746;
+        --p1: #60A5FA;
+        --p1-soft: #1E3A5F;
+        --p2: #FB7185;
+        --p2-soft: #4C1D24;
+        --accent: #2DD4BF;
+        --accent-soft: #134E4A;
+        --tile-shadow: 0 3px 0 #0A0B0F;
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Pretendard", -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      min-height: 100dvh;
+    }
+
+    .app {
+      max-width: 720px;
+      margin: 0 auto;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      padding: 14px 16px calc(16px + env(safe-area-inset-bottom));
+      gap: 12px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: "Jua", "Pretendard", sans-serif;
+      font-size: 26px;
+      font-weight: 400;
+      letter-spacing: -0.02em;
+    }
+
+    .record-pill {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-sub);
+      background: var(--surface-muted);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .mode-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--surface-muted);
+      padding: 4px;
+      border-radius: 14px;
+      gap: 4px;
+    }
+
+    .mode-btn {
+      min-height: 44px;
+      border: none;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--ink-sub);
+      font-family: inherit;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .mode-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.08);
+    }
+
+    .status-board {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .players-row {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .player-card {
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: var(--surface-muted);
+      border: 2px solid transparent;
+      min-width: 0;
+    }
+
+    .player-card.p1.turn { border-color: var(--p1); background: var(--p1-soft); }
+    .player-card.p2.turn { border-color: var(--p2); background: var(--p2-soft); }
+
+    .player-role {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink-sub);
+    }
+
+    .player-name {
+      font-size: 15px;
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .vs-badge {
+      font-family: "Jua", sans-serif;
+      font-size: 15px;
+      color: var(--ink-sub);
+    }
+
+    .controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .chip-group {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .chip {
+      min-height: 36px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-sub);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .chip.active {
+      background: var(--ink);
+      color: var(--bg);
+      border-color: var(--ink);
+    }
+
+    .rule-desc {
+      font-size: 12px;
+      color: var(--ink-sub);
+      background: var(--surface-muted);
+      padding: 7px 10px;
+      border-radius: 10px;
+      line-height: 1.4;
+    }
+
+    .timer-bar-wrap {
+      height: 6px;
+      background: var(--surface-muted);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .timer-bar {
+      height: 100%;
+      width: 100%;
+      background: var(--accent);
+      transition: width 0.25s linear, background 0.25s ease;
+    }
+
+    .timer-bar.low { background: var(--p2); }
+
+    .prompt-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+    }
+
+    .next-char-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .char-tile {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-family: "Jua", sans-serif;
+      font-size: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .prompt-text {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .prompt-sub {
+      font-size: 12px;
+      color: var(--ink-sub);
+    }
+
+    .chain-board {
+      flex: 1;
+      min-height: 170px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      color: var(--ink-sub);
+      font-size: 14px;
+      line-height: 1.6;
+      padding: 20px 8px;
+    }
+
+    .tiles-flow {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 8px;
+      align-items: center;
+    }
+
+    .word-tile {
+      display: inline-flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      box-shadow: var(--tile-shadow);
+      animation: popIn 0.16s ease-out;
+    }
+
+    .word-tile.p1 { border-left: 4px solid var(--p1); }
+    .word-tile.p2 { border-left: 4px solid var(--p2); }
+
+    @keyframes popIn {
+      from { transform: scale(0.92); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+
+    .tile-meta {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink-sub);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .dueum-tag {
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .tile-word {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+    }
+
+    .tile-word .hl-syllable {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .chain-arrow {
+      color: var(--ink-sub);
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .feedback-msg {
+      min-height: 20px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--p2);
+      padding: 0 4px;
+    }
+
+    .feedback-msg.ok { color: var(--accent); }
+
+    .input-dock {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      position: sticky;
+      bottom: 0;
+      background: var(--bg);
+      padding-top: 4px;
+    }
+
+    .word-input {
+      flex: 1;
+      min-width: 0;
+      min-height: 48px;
+      border-radius: 14px;
+      border: 2px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 16px;
+      font-weight: 600;
+      padding: 0 14px;
+      outline: none;
+    }
+
+    .word-input:focus { border-color: var(--p1); }
+
+    .btn {
+      min-height: 48px;
+      padding: 0 16px;
+      border-radius: 14px;
+      border: none;
+      font-family: inherit;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .btn:active { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--p1);
+      color: #FFFFFF;
+    }
+
+    .btn-secondary {
+      background: var(--surface-muted);
+      color: var(--ink);
+      border: 1px solid var(--border);
+    }
+
+    .online-setup {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+
+    .inline-form {
+      display: flex;
+      gap: 8px;
+    }
+
+    .small-input {
+      flex: 1;
+      min-width: 0;
+      min-height: 44px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 15px;
+      padding: 0 12px;
+    }
+
+    .share-tip {
+      font-size: 13px;
+      color: var(--ink-sub);
+      line-height: 1.5;
+      background: var(--surface-muted);
+      padding: 10px 12px;
+      border-radius: 12px;
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>끝말잇기 대전</h1>
+      <div class="record-pill" id="recordPill">AI 전적 0승 0패 · 최고 0연승</div>
+    </header>
+
+    <div class="mode-tabs" role="tablist">
+      <button class="mode-btn active" id="tabAi" type="button">AI 대결</button>
+      <button class="mode-btn" id="tabOnline" type="button">온라인 대전</button>
+    </div>
+
+    <!-- AI MODE -->
+    <section id="aiSection" style="display:flex; flex-direction:column; gap:12px; flex:1;">
+      <div class="status-board">
+        <div class="players-row">
+          <div class="player-card p1 turn" id="aiP1Card">
+            <div class="player-role">도전자</div>
+            <div class="player-name">나 (0개)</div>
+          </div>
+          <div class="vs-badge">VS</div>
+          <div class="player-card p2" id="aiP2Card">
+            <div class="player-role">상대</div>
+            <div class="player-name">루카리오 AI</div>
+          </div>
+        </div>
+
+        <div class="controls-row">
+          <div class="chip-group" id="aiRuleGroup">
+            <button class="chip active" data-rule="guel" type="button">구엜룰</button>
+            <button class="chip" data-rule="norule" type="button">노룰</button>
+            <button class="chip" data-rule="front" type="button">앞말잇기</button>
+            <button class="chip" data-rule="kungtta" type="button">쿵따룰(3자)</button>
+          </div>
+          <div class="chip-group">
+            <button class="chip active" id="timerToggleBtn" type="button">20초</button>
+            <button class="chip" id="aiRestartBtn" type="button">새 게임</button>
+          </div>
+        </div>
+
+        <div class="controls-row">
+          <div class="chip-group" id="aiDiffGroup">
+            <button class="chip" data-diff="easy" type="button">AI 쉬움</button>
+            <button class="chip active" data-diff="normal" type="button">AI 보통</button>
+            <button class="chip" data-diff="hard" type="button">AI 고수(루트)</button>
+          </div>
+        </div>
+
+        <div class="rule-desc" id="aiRuleDesc">
+          구엜룰: 두음법칙 허용 · 2글자 이상 · 첫 턴 한방단어 매너 금지
+        </div>
+
+        <div class="timer-bar-wrap" id="timerWrap">
+          <div class="timer-bar" id="timerBar"></div>
+        </div>
+      </div>
+
+      <div class="prompt-banner">
+        <div class="next-char-box">
+          <div class="char-tile" id="aiNextChar">자</div>
+          <div>
+            <div class="prompt-text" id="aiPromptText">아무 한글 단어나 입력해 시작하세요!</div>
+            <div class="prompt-sub" id="aiPromptSub">두음법칙(녀→여, 리→이 등) 자동 적용 · 2글자 이상</div>
+          </div>
+        </div>
+        <button class="btn btn-secondary" id="hintBtn" type="button" style="min-height:40px; padding:0 12px; font-size:13px;">힌트</button>
+      </div>
+
+      <div class="chain-board" id="aiChainBoard">
+        <div class="empty-state" id="aiEmpty">
+          첫 단어를 입력하면 AI와 바로 끝말잇기 대결이 시작돼요!
+        </div>
+        <div class="tiles-flow" id="aiTilesFlow"></div>
+      </div>
+
+      <div class="feedback-msg" id="aiFeedback"></div>
+
+      <form class="input-dock" id="aiForm">
+        <input class="word-input" id="aiInput" type="text" placeholder="단어를 입력하세요 (2글자 이상)" autocomplete="off" />
+        <button class="btn btn-primary" id="aiSubmitBtn" type="submit">내기</button>
+      </form>
+    </section>
+
+    <!-- ONLINE MODE -->
+    <section id="onlineSection" class="hidden" style="display:flex; flex-direction:column; gap:12px; flex:1;">
+      <div class="online-setup" id="nicknameBox">
+        <div style="font-size:14px; font-weight:700;">내 닉네임</div>
+        <form class="inline-form" id="nickForm">
+          <input class="small-input" id="nickInput" type="text" maxlength="16" placeholder="닉네임 입력 (예: 영기)" />
+          <button class="btn btn-secondary" type="submit" style="min-height:44px;">저장</button>
+        </form>
+        <div style="font-size:13px; font-weight:700; margin-top:2px;">방 룰 선택</div>
+        <div class="chip-group" id="onRuleGroup">
+          <button class="chip active" data-rule="guel" type="button">구엜룰</button>
+          <button class="chip" data-rule="norule" type="button">노룰</button>
+          <button class="chip" data-rule="front" type="button">앞말잇기</button>
+          <button class="chip" data-rule="kungtta" type="button">쿵따룰(3자)</button>
+        </div>
+        <div class="share-tip">
+          친구와 온라인 대전을 하려면 화면 위 <b>⋯ → 공유</b>에서 친구를 초대하세요. 초대받은 친구가 수락하면 이 방에 바로 들어와 번갈아 대결할 수 있어요!
+        </div>
+      </div>
+
+      <div class="status-board">
+        <div class="players-row">
+          <div class="player-card p1" id="onP1Card">
+            <div class="player-role">플레이어 1</div>
+            <div class="player-name" id="onP1Name">빈 자리</div>
+          </div>
+          <div class="vs-badge">VS</div>
+          <div class="player-card p2" id="onP2Card">
+            <div class="player-role">플레이어 2</div>
+            <div class="player-name" id="onP2Name">빈 자리</div>
+          </div>
+        </div>
+        <div class="controls-row">
+          <div id="onStatusText" style="font-size:13px; font-weight:700; color:var(--ink-sub);">불러오는 중...</div>
+          <div class="chip-group">
+            <button class="chip" id="onCreateBtn" type="button">새 방 만들기</button>
+            <button class="chip hidden" id="onJoinBtn" type="button" style="background:var(--p1); color:#fff; border-color:var(--p1);">참여하기</button>
+            <button class="chip hidden" id="onResignBtn" type="button" style="color:var(--p2);">기권/닫기</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="prompt-banner">
+        <div class="next-char-box">
+          <div class="char-tile" id="onNextChar">?</div>
+          <div>
+            <div class="prompt-text" id="onPromptText">대전을 기다리는 중이에요</div>
+            <div class="prompt-sub" id="onPromptSub">실시간으로 상대방 차례가 동기화돼요</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="chain-board" id="onChainBoard">
+        <div class="empty-state" id="onEmpty">아직 시작된 온라인 대전이 없어요. ‘새 방 만들기’를 눌러 보세요!</div>
+        <div class="tiles-flow" id="onTilesFlow"></div>
+      </div>
+
+      <div class="feedback-msg" id="onFeedback"></div>
+
+      <form class="input-dock" id="onForm">
+        <input class="word-input" id="onInput" type="text" placeholder="내 차례에 단어를 입력하세요" autocomplete="off" />
+        <button class="btn btn-primary" id="onSubmitBtn" type="submit">내기</button>
+      </form>
+    </section>
+  </div>
+
+  <script src="words.js"></script>
+  <script>
+    (function () {
+      const ALL_LIST = window.GUEL_WORDS_STR ? window.GUEL_WORDS_STR.split("|") : [];
+      const DICT_SET = new Set();
+      const IKKI_ATTACK = window.IKKI_ATTACK || {};
+      const IKKI_ROUTE = window.IKKI_ROUTE || {};
+
+      const BY_FIRST = Object.create(null);
+      const BY_LAST = Object.create(null);
+
+      for (let i = 0; i < ALL_LIST.length; i++) {
+        const w = ALL_LIST[i];
+        DICT_SET.add(w);
+        const f = w[0], l = w[w.length - 1];
+        (BY_FIRST[f] || (BY_FIRST[f] = [])).push(w);
+        (BY_LAST[l] || (BY_LAST[l] = [])).push(w);
+      }
+
+      function getDueum(ch) {
+        if (!ch) return null;
+        const code = ch.charCodeAt(0);
+        if (code < 0xAC00 || code > 0xD7A3) return null;
+        const idx = code - 0xAC00;
+        const cho = Math.floor(idx / (21 * 28));
+        const jung = Math.floor((idx % (21 * 28)) / 28);
+        const jong = idx % 28;
+        const isY = (jung === 2 || jung === 3 || jung === 6 || jung === 7 || jung === 12 || jung === 17 || jung === 20);
+        if (cho === 5) { // ㄹ
+          const newCho = isY ? 11 : 2;
+          return String.fromCharCode(0xAC00 + (newCho * 21 + jung) * 28 + jong);
+        }
+        if (cho === 2 && (jung === 2 || jung === 6 || jung === 7 || jung === 12 || jung === 17 || jung === 20)) { // ㄴ
+          return String.fromCharCode(0xAC00 + (11 * 21 + jung) * 28 + jong);
+        }
+        return null;
+      }
+
+      // Precompute reverse dueum map: revDueum[target] = [source1, source2, ...]
+      const REV_DUEUM = Object.create(null);
+      for (let code = 0xAC00; code <= 0xD7A3; code++) {
+        const ch = String.fromCharCode(code);
+        const d = getDueum(ch);
+        if (d) {
+          (REV_DUEUM[d] || (REV_DUEUM[d] = [])).push(ch);
+        }
+      }
+
+      const RULE_INFO = {
+        guel: "구엜룰: 두음법칙 허용 · 2글자 이상 · 첫 턴 한방단어 매너 금지",
+        norule: "노룰: 두음법칙 허용 · 2글자 이상 · 한방단어 무제한 허용!",
+        front: "앞말잇기: 이전 단어의 첫 글자로 끝나는 단어를 잇는 역방향 룰",
+        kungtta: "쿵따룰: 무조건 3글자 단어만 허용! (두음법칙 허용)"
+      };
+
+      function isHangulWord(w, rule) {
+        if (!w) return false;
+        if (rule === "kungtta") {
+          if (w.length !== 3) return false;
+        } else {
+          if (w.length < 2 || w.length > 12) return false;
+        }
+        for (let i = 0; i < w.length; i++) {
+          const code = w.charCodeAt(i);
+          if (code < 0xAC00 || code > 0xD7A3) return false;
+        }
+        return true;
+      }
+
+      function checkConnect(prevWord, nextWord, rule) {
+        if (rule === "front") {
+          const target = prevWord[0];
+          const cand = nextWord[nextWord.length - 1];
+          if (target === cand) return { ok: true, dueum: false };
+          if (getDueum(cand) === target) return { ok: true, dueum: true };
+          return { ok: false, dueum: false };
+        } else {
+          const target = prevWord[prevWord.length - 1];
+          const cand = nextWord[0];
+          if (target === cand) return { ok: true, dueum: false };
+          if (getDueum(target) === cand) return { ok: true, dueum: true };
+          return { ok: false, dueum: false };
+        }
+      }
+
+      function renderTiles(flowEl, emptyEl, chain, p1Id, rule) {
+        flowEl.textContent = "";
+        if (!chain || chain.length === 0) {
+          emptyEl.classList.remove("hidden");
+          return;
+        }
+        emptyEl.classList.add("hidden");
+        chain.forEach((item, idx) => {
+          if (idx > 0) {
+            const arrow = document.createElement("span");
+            arrow.className = "chain-arrow";
+            arrow.textContent = "→";
+            flowEl.appendChild(arrow);
+          }
+          const tile = document.createElement("div");
+          const isP1 = item.user_id ? item.user_id === p1Id : item.who === "me";
+          tile.className = "word-tile " + (isP1 ? "p1" : "p2");
+
+          const meta = document.createElement("div");
+          meta.className = "tile-meta";
+          const whoSpan = document.createElement("span");
+          whoSpan.textContent = item.name || (isP1 ? "나" : "상대");
+          meta.appendChild(whoSpan);
+
+          if (item.dueum) {
+            const badge = document.createElement("span");
+            badge.className = "dueum-tag";
+            badge.textContent = "두음";
+            meta.appendChild(badge);
+          }
+
+          const wordDiv = document.createElement("div");
+          wordDiv.className = "tile-word";
+          const w = item.word;
+          if (rule === "front") {
+            const first = document.createElement("span");
+            first.className = "hl-syllable";
+            first.textContent = w[0];
+            wordDiv.appendChild(first);
+            wordDiv.appendChild(document.createTextNode(w.slice(1)));
+          } else {
+            wordDiv.appendChild(document.createTextNode(w.slice(0, -1)));
+            const tail = document.createElement("span");
+            tail.className = "hl-syllable";
+            tail.textContent = w.slice(-1);
+            wordDiv.appendChild(tail);
+          }
+
+          tile.appendChild(meta);
+          tile.appendChild(wordDiv);
+          flowEl.appendChild(tile);
+        });
+        flowEl.parentElement.scrollTop = flowEl.parentElement.scrollHeight;
+      }
+
+      // ---- Records in localStorage ----
+      let wins = parseInt(localStorage.getItem("wc_wins") || "0", 10) || 0;
+      let losses = parseInt(localStorage.getItem("wc_losses") || "0", 10) || 0;
+      let bestStreak = parseInt(localStorage.getItem("wc_best_streak") || "0", 10) || 0;
+      const recordPill = document.getElementById("recordPill");
+
+      function updateRecordUI() {
+        recordPill.textContent = `AI 전적 ${wins}승 ${losses}패 · 최고 ${bestStreak}연승`;
+      }
+      updateRecordUI();
+
+      // ---- Mode Switching ----
+      const tabAi = document.getElementById("tabAi");
+      const tabOnline = document.getElementById("tabOnline");
+      const aiSection = document.getElementById("aiSection");
+      const onlineSection = document.getElementById("onlineSection");
+      let currentMode = "ai";
+
+      tabAi.addEventListener("click", () => {
+        currentMode = "ai";
+        tabAi.classList.add("active");
+        tabOnline.classList.remove("active");
+        aiSection.classList.remove("hidden");
+        onlineSection.classList.add("hidden");
+      });
+
+      tabOnline.addEventListener("click", () => {
+        currentMode = "online";
+        tabOnline.classList.add("active");
+        tabAi.classList.remove("active");
+        onlineSection.classList.remove("hidden");
+        aiSection.classList.add("hidden");
+        fetchOnlineState();
+      });
+
+      // ---- AI Battle Logic ----
+      let aiChain = [];
+      let aiTurn = "me";
+      let aiRule = "guel";
+      let aiDiff = "normal";
+      let timerEnabled = true;
+      let timerLeft = 20;
+      let timerHandle = null;
+
+      const aiP1Card = document.getElementById("aiP1Card");
+      const aiP2Card = document.getElementById("aiP2Card");
+      const aiRuleDesc = document.getElementById("aiRuleDesc");
+      const aiNextChar = document.getElementById("aiNextChar");
+      const aiPromptText = document.getElementById("aiPromptText");
+      const aiPromptSub = document.getElementById("aiPromptSub");
+      const aiTilesFlow = document.getElementById("aiTilesFlow");
+      const aiEmpty = document.getElementById("aiEmpty");
+      const aiFeedback = document.getElementById("aiFeedback");
+      const aiInput = document.getElementById("aiInput");
+      const aiSubmitBtn = document.getElementById("aiSubmitBtn");
+      const timerBar = document.getElementById("timerBar");
+      const timerWrap = document.getElementById("timerWrap");
+      const timerToggleBtn = document.getElementById("timerToggleBtn");
+
+      function getAiWordPool() {
+        const base = window.WORD_BANK || [];
+        let pool = aiRule === "norule" ? base.concat(window.KILLER_WORDS || []) : base;
+        if (aiRule === "kungtta") {
+          pool = pool.filter((w) => w.length === 3);
+        }
+        return pool;
+      }
+
+      function findCandidates(prevWord, usedSet) {
+        const results = [];
+        if (aiRule === "front") {
+          const target = prevWord[0];
+          const list = BY_LAST[target] || [];
+          for (let i = 0; i < list.length; i++) {
+            const w = list[i];
+            if (!usedSet.has(w)) results.push(w);
+          }
+          const revs = REV_DUEUM[target] || [];
+          for (let r = 0; r < revs.length; r++) {
+            const l2 = BY_LAST[revs[r]] || [];
+            for (let i = 0; i < l2.length; i++) {
+              const w = l2[i];
+              if (!usedSet.has(w)) results.push(w);
+            }
+          }
+          return results;
+        } else {
+          const target = prevWord[prevWord.length - 1];
+          const alt = getDueum(target);
+          const list1 = BY_FIRST[target] || [];
+          for (let i = 0; i < list1.length; i++) {
+            const w = list1[i];
+            if (aiRule === "kungtta" && w.length !== 3) continue;
+            if (!usedSet.has(w)) results.push(w);
+          }
+          if (alt) {
+            const list2 = BY_FIRST[alt] || [];
+            for (let i = 0; i < list2.length; i++) {
+              const w = list2[i];
+              if (aiRule === "kungtta" && w.length !== 3) continue;
+              if (!usedSet.has(w)) results.push(w);
+            }
+          }
+          return results;
+        }
+      }
+
+      function pickAiWord(prevWord, usedSet) {
+        const cands = findCandidates(prevWord, usedSet);
+        if (cands.length === 0) return null;
+
+        if (aiDiff === "easy") {
+          // Pick short 2-3 char common-feeling words with many follow-ups
+          const sample = cands.filter((w) => w.length <= 3).slice(0, 60);
+          const pool = sample.length > 0 ? sample : cands.slice(0, 60);
+          const chosen = pool[Math.floor(Math.random() * pool.length)];
+          return { word: chosen, note: "초급 일상 어휘" };
+        }
+
+        if (aiDiff === "normal") {
+          const sample = cands.slice(0, 80);
+          const scored = sample.map((w) => {
+            const u1 = new Set(usedSet);
+            u1.add(w);
+            return { w, cnt: findCandidates(w, u1).length };
+          });
+          scored.sort((a, b) => a.cnt - b.cnt);
+          const mid = scored.slice(0, Math.max(1, Math.ceil(scored.length * 0.35)));
+          const pick = mid[Math.floor(Math.random() * mid.length)];
+          return { word: pick.w, note: `중급 압박 (후속 ${pick.cnt}개)` };
+        }
+
+        // hard: Use actual ikki.app 구엜룰 attack & route data!
+        if (aiRule === "guel" || aiRule === "norule") {
+          const target = prevWord[prevWord.length - 1];
+          const alt = getDueum(target);
+          const charsToTry = alt ? [target, alt] : [target];
+          const isFirstAiTurn = aiChain.length <= 1;
+
+          // 1) Check IKKI_ATTACK (sorted by depth ascending: depth 1 = 한방)
+          let bestAttack = null;
+          for (let ci = 0; ci < charsToTry.length; ci++) {
+            const infos = IKKI_ATTACK[charsToTry[ci]] || [];
+            for (let ii = 0; ii < infos.length; ii++) {
+              const [depth, words] = infos[ii];
+              if (aiRule === "guel" && isFirstAiTurn && depth === 1) continue;
+              const avail = words.filter((w) => !usedSet.has(w) && DICT_SET.has(w));
+              if (avail.length > 0) {
+                if (!bestAttack || depth < bestAttack.depth) {
+                  bestAttack = { depth, words: avail };
+                }
+                break;
+              }
+            }
+          }
+          if (bestAttack) {
+            const pick = bestAttack.words[Math.floor(Math.random() * bestAttack.words.length)];
+            const label = bestAttack.depth === 1 ? "이끼 엔진 한방! (깊이 1)" : `이끼 엔진 공격 루트 (깊이 ${bestAttack.depth})`;
+            return { word: pick, note: label };
+          }
+
+          // 2) Check IKKI_ROUTE (주요 루트 단어)
+          for (let ci = 0; ci < charsToTry.length; ci++) {
+            const rWords = (IKKI_ROUTE[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
+            if (rWords.length > 0) {
+              const pick = rWords[Math.floor(Math.random() * rWords.length)];
+              return { word: pick, note: "이끼 엔진 주요 루트 단어" };
+            }
+          }
+        }
+
+        // Fallback: 2-ply tightest branch search
+        const sample = cands.slice(0, 120);
+        let best = { w: sample[0], cnt: 999999 };
+        for (let i = 0; i < sample.length; i++) {
+          const w = sample[i];
+          const u1 = new Set(usedSet);
+          u1.add(w);
+          const cnt = findCandidates(w, u1).length;
+          if (cnt < best.cnt) best = { w, cnt };
+        }
+        return { word: best.w, note: best.cnt === 0 ? "한방 루트!" : `압박 루트 (상대 ${best.cnt}개)` };
+      }
+
+      function stopTimer() {
+        if (timerHandle) {
+          clearInterval(timerHandle);
+          timerHandle = null;
+        }
+      }
+
+      function startTimer() {
+        stopTimer();
+        if (!timerEnabled || aiTurn !== "me" || aiChain.length === 0) {
+          timerBar.style.width = "100%";
+          timerBar.classList.remove("low");
+          return;
+        }
+        timerLeft = 20;
+        timerBar.style.width = "100%";
+        timerBar.classList.remove("low");
+        timerHandle = setInterval(() => {
+          timerLeft -= 0.25;
+          const pct = Math.max(0, (timerLeft / 20) * 100);
+          timerBar.style.width = pct + "%";
+          if (timerLeft <= 6) timerBar.classList.add("low");
+          if (timerLeft <= 0) {
+            stopTimer();
+            endAiGame("ai", "시간 초과! 아쉽지만 AI가 이겼어요.");
+          }
+        }, 250);
+      }
+
+      function endAiGame(winner, msg) {
+        aiTurn = "over";
+        stopTimer();
+        aiInput.disabled = true;
+        aiSubmitBtn.disabled = true;
+        aiP1Card.classList.remove("turn");
+        aiP2Card.classList.remove("turn");
+        aiFeedback.className = "feedback-msg " + (winner === "me" ? "ok" : "");
+        aiFeedback.textContent = msg;
+
+        const myCount = aiChain.filter((x) => x.who === "me").length;
+        if (winner === "me") {
+          wins += 1;
+          if (myCount > bestStreak) bestStreak = myCount;
+          localStorage.setItem("wc_wins", String(wins));
+          localStorage.setItem("wc_best_streak", String(bestStreak));
+        } else {
+          losses += 1;
+          localStorage.setItem("wc_losses", String(losses));
+        }
+        updateRecordUI();
+      }
+
+      function refreshAiUI() {
+        const myCount = aiChain.filter((x) => x.who === "me").length;
+        aiP1Card.querySelector(".player-name").textContent = `나 (${myCount}개)`;
+        aiP1Card.classList.toggle("turn", aiTurn === "me");
+        aiP2Card.classList.toggle("turn", aiTurn === "ai");
+        aiRuleDesc.textContent = RULE_INFO[aiRule] || "";
+        aiInput.placeholder = aiRule === "kungtta" ? "3글자 한글 단어를 입력하세요" : "단어를 입력하세요 (2글자 이상)";
+
+        if (aiChain.length === 0) {
+          aiNextChar.textContent = aiRule === "kungtta" ? "3자" : "자";
+          aiPromptText.textContent = aiRule === "kungtta"
+            ? "한글 3글자 단어로 시작하세요!"
+            : "아무 한글 단어나 입력해 시작하세요!";
+          aiPromptSub.textContent = aiRule === "front"
+            ? "이전 단어의 첫 글자로 끝나는 단어를 잇는 룰이에요"
+            : "두음법칙(녀→여, 리→이 등) 자동 적용";
+        } else {
+          const prevWord = aiChain[aiChain.length - 1].word;
+          if (aiRule === "front") {
+            const target = prevWord[0];
+            aiNextChar.textContent = target;
+            aiPromptText.textContent = `'${target}'로 끝나는 단어!`;
+          } else {
+            const target = prevWord.slice(-1);
+            const alt = getDueum(target);
+            aiNextChar.textContent = target;
+            aiPromptText.textContent = alt
+              ? `'${target}' 또는 '${alt}'로 시작하는 단어!`
+              : `'${target}'로 시작하는 단어!`;
+          }
+          aiPromptSub.textContent = aiTurn === "ai" ? "루카리오 AI가 단어를 고르는 중..." : `현재 ${aiChain.length}단어 연결 중`;
+        }
+        renderTiles(aiTilesFlow, aiEmpty, aiChain, null, aiRule);
+      }
+
+      function resetAiGame() {
+        stopTimer();
+        aiChain = [];
+        aiTurn = "me";
+        aiInput.disabled = false;
+        aiSubmitBtn.disabled = false;
+        aiInput.value = "";
+        aiFeedback.textContent = "";
+        refreshAiUI();
+        aiInput.focus();
+      }
+
+      document.getElementById("aiRestartBtn").addEventListener("click", resetAiGame);
+
+      document.getElementById("aiRuleGroup").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-rule]");
+        if (!btn) return;
+        aiRule = btn.dataset.rule;
+        document.querySelectorAll("#aiRuleGroup .chip").forEach((c) => c.classList.remove("active"));
+        btn.classList.add("active");
+        resetAiGame();
+      });
+
+      document.getElementById("aiDiffGroup").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-diff]");
+        if (!btn) return;
+        aiDiff = btn.dataset.diff;
+        document.querySelectorAll("#aiDiffGroup .chip").forEach((c) => c.classList.remove("active"));
+        btn.classList.add("active");
+        resetAiGame();
+      });
+
+      timerToggleBtn.addEventListener("click", () => {
+        timerEnabled = !timerEnabled;
+        timerToggleBtn.classList.toggle("active", timerEnabled);
+        timerWrap.classList.toggle("hidden", !timerEnabled);
+        if (!timerEnabled) stopTimer();
+        else if (aiTurn === "me" && aiChain.length > 0) startTimer();
+      });
+
+      document.getElementById("hintBtn").addEventListener("click", () => {
+        if (aiTurn !== "me") return;
+        const used = new Set(aiChain.map((x) => x.word));
+        if (aiChain.length === 0) {
+          aiFeedback.className = "feedback-msg ok";
+          aiFeedback.textContent = aiRule === "kungtta"
+            ? "힌트: '자전거', '비행기', '컴퓨터' 같은 3글자 단어로 시작해 보세요!"
+            : "힌트: '가방', '자전거', '커피' 같은 단어로 시작해 보세요!";
+          return;
+        }
+        const prevWord = aiChain[aiChain.length - 1].word;
+        const cands = findCandidates(prevWord, used);
+        aiFeedback.className = "feedback-msg ok";
+        if (cands.length > 0) {
+          const pick = cands[Math.floor(Math.random() * Math.min(cands.length, 40))];
+          aiFeedback.textContent = `힌트: '${pick}' 어때요?`;
+        } else {
+          aiFeedback.textContent = "더 이상 이을 수 있는 단어가 없어요!";
+        }
+      });
+
+      document.getElementById("aiForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        if (aiTurn !== "me") return;
+        const word = aiInput.value.trim();
+        aiFeedback.className = "feedback-msg";
+
+        if (!isHangulWord(word, aiRule)) {
+          aiFeedback.textContent = aiRule === "kungtta"
+            ? "쿵따룰에서는 한글 3글자 단어만 입력할 수 있어요."
+            : "한글 2글자 이상 단어를 입력해 주세요.";
+          return;
+        }
+        if (DICT_SET.size > 0 && !DICT_SET.has(word)) {
+          aiFeedback.textContent = `'${word}'는 사전에 없는 단어예요.`;
+          return;
+        }
+        if (aiChain.some((x) => x.word === word)) {
+          aiFeedback.textContent = `'${word}'는 이미 나온 단어예요.`;
+          return;
+        }
+        let dueumUsed = false;
+        if (aiChain.length > 0) {
+          const prevWord = aiChain[aiChain.length - 1].word;
+          const chk = checkConnect(prevWord, word, aiRule);
+          if (!chk.ok) {
+            if (aiRule === "front") {
+              aiFeedback.textContent = `'${prevWord[0]}'로 끝나야 해요.`;
+            } else {
+              const target = prevWord.slice(-1);
+              const alt = getDueum(target);
+              aiFeedback.textContent = alt
+                ? `'${target}' 또는 '${alt}'로 시작해야 해요.`
+                : `'${target}'로 시작해야 해요.`;
+            }
+            return;
+          }
+          dueumUsed = chk.dueum;
+        }
+
+        aiChain.push({ word, who: "me", name: "나", dueum: dueumUsed });
+        aiInput.value = "";
+        aiFeedback.textContent = "";
+        aiTurn = "ai";
+        stopTimer();
+        refreshAiUI();
+
+        setTimeout(() => {
+          const used = new Set(aiChain.map((x) => x.word));
+          const result = pickAiWord(word, used);
+          if (!result) {
+            endAiGame("me", "와! AI가 막혔어요. 영기님 승리!");
+            refreshAiUI();
+            return;
+          }
+          const chosen = result.word;
+          const chk = checkConnect(word, chosen, aiRule);
+          aiChain.push({ word: chosen, who: "ai", name: "루카리오 AI", dueum: chk.dueum });
+          aiTurn = "me";
+          refreshAiUI();
+          if (aiDiff === "hard") {
+            aiFeedback.className = "feedback-msg ok";
+            aiFeedback.textContent = `AI 고수: ${result.note}`;
+          }
+          startTimer();
+          aiInput.focus();
+        }, 420);
+      });
+
+      refreshAiUI();
+
+      // ---- Online Multiplayer Logic ----
+      let onlineMe = { id: "", nickname: "" };
+      let onlineMatch = (window.initialData && window.initialData.match) || null;
+      let selectedOnRule = "guel";
+
+      const nickInput = document.getElementById("nickInput");
+      const onP1Card = document.getElementById("onP1Card");
+      const onP2Card = document.getElementById("onP2Card");
+      const onP1Name = document.getElementById("onP1Name");
+      const onP2Name = document.getElementById("onP2Name");
+      const onStatusText = document.getElementById("onStatusText");
+      const onCreateBtn = document.getElementById("onCreateBtn");
+      const onJoinBtn = document.getElementById("onJoinBtn");
+      const onResignBtn = document.getElementById("onResignBtn");
+      const onNextChar = document.getElementById("onNextChar");
+      const onPromptText = document.getElementById("onPromptText");
+      const onPromptSub = document.getElementById("onPromptSub");
+      const onTilesFlow = document.getElementById("onTilesFlow");
+      const onEmpty = document.getElementById("onEmpty");
+      const onFeedback = document.getElementById("onFeedback");
+      const onInput = document.getElementById("onInput");
+      const onSubmitBtn = document.getElementById("onSubmitBtn");
+
+      document.getElementById("onRuleGroup").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-rule]");
+        if (!btn) return;
+        selectedOnRule = btn.dataset.rule;
+        document.querySelectorAll("#onRuleGroup .chip").forEach((c) => c.classList.remove("active"));
+        btn.classList.add("active");
+      });
+
+      function renderOnline() {
+        const m = onlineMatch || { status: "idle", rule: "guel", rule_name: "구엜룰", chain: [] };
+        const rule = m.rule || "guel";
+        const ruleName = m.rule_name || "구엜룰";
+        onP1Name.textContent = m.player1 ? m.player1.name : "빈 자리";
+        onP2Name.textContent = m.player2 ? m.player2.name : "빈 자리";
+
+        const isPlaying = m.status === "playing";
+        const isWaiting = m.status === "waiting";
+        const isMyTurn = isPlaying && onlineMe.id && m.turn_user_id === onlineMe.id;
+        const amParticipant = onlineMe.id && (
+          (m.player1 && m.player1.id === onlineMe.id) ||
+          (m.player2 && m.player2.id === onlineMe.id)
+        );
+
+        onP1Card.classList.toggle("turn", isPlaying && m.player1 && m.turn_user_id === m.player1.id);
+        onP2Card.classList.toggle("turn", isPlaying && m.player2 && m.turn_user_id === m.player2.id);
+
+        onJoinBtn.classList.toggle("hidden", !(isWaiting && onlineMe.id && (!m.player1 || m.player1.id !== onlineMe.id)));
+        onResignBtn.classList.toggle("hidden", !((isPlaying || isWaiting) && amParticipant));
+
+        onStatusText.textContent = m.last_note || "";
+
+        if (m.status === "finished") {
+          const winnerName = m.winner_id && m.player1 && m.winner_id === m.player1.id
+            ? m.player1.name
+            : (m.player2 ? m.player2.name : "승자");
+          onNextChar.textContent = "끝";
+          onPromptText.textContent = `${winnerName} 님 승리!`;
+          onPromptSub.textContent = `[${ruleName}] ‘새 방 만들기’로 다시 시작할 수 있어요`;
+        } else if (isWaiting) {
+          onNextChar.textContent = "대기";
+          onPromptText.textContent = `[${ruleName}] 상대방 입장을 기다리는 중...`;
+          onPromptSub.textContent = "친구가 들어오면 바로 시작해요";
+        } else if (isPlaying) {
+          if (m.chain && m.chain.length > 0) {
+            const prevWord = m.chain[m.chain.length - 1].word;
+            if (rule === "front") {
+              const target = prevWord[0];
+              onNextChar.textContent = target;
+              onPromptText.textContent = isMyTurn ? `내 차례! '${target}'로 끝나는 단어` : "상대방이 단어를 입력할 차례예요";
+            } else {
+              const target = prevWord.slice(-1);
+              const alt = getDueum(target);
+              onNextChar.textContent = target;
+              onPromptText.textContent = isMyTurn
+                ? (alt ? `내 차례! '${target}' 또는 '${alt}'로 시작` : `내 차례! '${target}'로 시작`)
+                : "상대방이 단어를 입력할 차례예요";
+            }
+          } else {
+            onNextChar.textContent = "첫";
+            onPromptText.textContent = isMyTurn ? `[${ruleName}] 내 차례! 첫 단어를 입력하세요` : "방장이 첫 단어를 고르는 중...";
+          }
+          onPromptSub.textContent = `[${ruleName}] 총 ${m.chain ? m.chain.length : 0}단어 진행 중`;
+        } else {
+          onNextChar.textContent = "?";
+          onPromptText.textContent = "새 방을 만들어 대전을 시작하세요";
+          onPromptSub.textContent = "위에서 룰을 고른 뒤 ‘새 방 만들기’를 누르세요";
+        }
+
+        onInput.disabled = !isMyTurn;
+        onSubmitBtn.disabled = !isMyTurn;
+        onInput.placeholder = rule === "kungtta" ? "3글자 한글 단어를 입력하세요" : "내 차례에 단어를 입력하세요";
+        renderTiles(onTilesFlow, onEmpty, m.chain || [], m.player1 ? m.player1.id : null, rule);
+      }
+
+      async function fetchOnlineState() {
+        try {
+          const res = await fetch("api/state");
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.me) {
+            onlineMe = data.me;
+            if (!nickInput.value && data.me.nickname) {
+              nickInput.value = data.me.nickname;
+            }
+          }
+          if (data.match) {
+            onlineMatch = data.match;
+          }
+          renderOnline();
+        } catch (err) {
+          // ignore
+        }
+      }
+
+      document.getElementById("nickForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const nick = nickInput.value.trim();
+        if (!nick) return;
+        const res = await fetch("api/profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nickname: nick })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          onlineMe.nickname = data.nickname;
+          onlineMatch = data.match;
+          onFeedback.className = "feedback-msg ok";
+          onFeedback.textContent = `닉네임이 '${data.nickname}'으로 저장되었어요.`;
+          renderOnline();
+        }
+      });
+
+      onCreateBtn.addEventListener("click", async () => {
+        const res = await fetch("api/room/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rule: selectedOnRule })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          onlineMatch = data.match;
+          onFeedback.textContent = "";
+          renderOnline();
+        }
+      });
+
+      onJoinBtn.addEventListener("click", async () => {
+        const res = await fetch("api/room/join", { method: "POST" });
+        const data = await res.json();
+        if (data.ok) {
+          onlineMatch = data.match;
+          onFeedback.textContent = "";
+          renderOnline();
+        } else {
+          onFeedback.className = "feedback-msg";
+          onFeedback.textContent = data.error || "참여할 수 없어요.";
+        }
+      });
+
+      onResignBtn.addEventListener("click", async () => {
+        const res = await fetch("api/resign", { method: "POST" });
+        const data = await res.json();
+        if (data.ok) {
+          onlineMatch = data.match;
+          renderOnline();
+        }
+      });
+
+      document.getElementById("onForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const word = onInput.value.trim();
+        onFeedback.className = "feedback-msg";
+        if (DICT_SET.size > 0 && !DICT_SET.has(word)) {
+          onFeedback.textContent = `'${word}'는 사전에 없는 단어예요.`;
+          return;
+        }
+        const res = await fetch("api/move", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ word })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          onInput.value = "";
+          onFeedback.textContent = "";
+          onlineMatch = data.match;
+          renderOnline();
+        } else {
+          onFeedback.textContent = data.error || "입력할 수 없는 단어예요.";
+        }
+      });
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && currentMode === "online") {
+          fetchOnlineState();
+        }
+      });
+
+      setInterval(() => {
+        if (currentMode === "online" && document.visibilityState === "visible") {
+          fetchOnlineState();
+        }
+      }, 2500);
+
+      renderOnline();
+      fetchOnlineState();
+    })();
+  </script>
+</body>
+</html>
