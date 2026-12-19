@@ -165,6 +165,16 @@
       text-overflow: ellipsis;
     }
 
+    .player-clock {
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--ink-sub);
+      font-variant-numeric: tabular-nums;
+      margin-top: 1px;
+    }
+
+    .player-clock.low { color: var(--p2); }
+
     .vs-badge {
       font-family: "Jua", sans-serif;
       font-size: 15px;
@@ -347,6 +357,13 @@
       color: var(--accent);
       text-decoration: underline;
       text-underline-offset: 3px;
+    }
+
+    .tile-word .dueum-alt {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--accent);
+      margin-left: 1px;
     }
 
     .chain-arrow {
@@ -566,11 +583,13 @@
           <div class="player-card p1 turn" id="aiP1Card">
             <div class="player-role">도전자</div>
             <div class="player-name">나 (0개)</div>
+            <div class="player-clock" id="aiP1Clock">⏱ 20.0초</div>
           </div>
           <div class="vs-badge">VS</div>
           <div class="player-card p2" id="aiP2Card">
             <div class="player-role">상대</div>
             <div class="player-name">루카리오 AI</div>
+            <div class="player-clock" id="aiP2Clock">⏱ 20.0초</div>
           </div>
         </div>
 
@@ -635,7 +654,7 @@
       <div class="online-setup" id="nicknameBox">
         <div style="font-size:14px; font-weight:700;">내 닉네임</div>
         <form class="inline-form" id="nickForm">
-          <input class="small-input" id="nickInput" type="text" maxlength="16" placeholder="닉네임 입력 (예: 영기)" />
+          <input class="small-input" id="nickInput" type="text" maxlength="16" placeholder="닉네임 입력 (예: 홍길동)" />
           <button class="btn btn-secondary" type="submit" style="min-height:44px;">저장</button>
         </form>
         <div id="onRuleWrap" style="display:flex; flex-direction:column; gap:8px;">
@@ -678,11 +697,13 @@
           <div class="player-card p1" id="onP1Card">
             <div class="player-role">플레이어 1</div>
             <div class="player-name" id="onP1Name">빈 자리</div>
+            <div class="player-clock hidden" id="onP1Clock">⏱ 20.0초</div>
           </div>
           <div class="vs-badge">VS</div>
           <div class="player-card p2" id="onP2Card">
             <div class="player-role">플레이어 2</div>
             <div class="player-name" id="onP2Name">빈 자리</div>
+            <div class="player-clock hidden" id="onP2Clock">⏱ 20.0초</div>
           </div>
         </div>
         <div class="controls-row">
@@ -800,6 +821,46 @@
         }
       }
 
+      // 두음법칙이 적용되는 이음절 표시: 이름 → 이름(늠)
+      //  · guel/norule/kungtta: 끝 글자 ch의 두음법칙 결과 getDueum(ch) = alt
+      //  · front: 다음 단어가 '첫 글자'로 끝나야 하므로, 그 글자로 두음법칙이 되는 끝 글자들(REV_DUEUM)을 표시
+      function getDueumDisplayAlts(word, rule) {
+        if (!word) return [];
+        if (rule === "front") {
+          const ch = word[0];
+          return (REV_DUEUM[ch] || []).filter((c) => c !== ch);
+        }
+        const ch = word.slice(-1);
+        const alt = getDueum(ch);
+        return alt && alt !== ch ? [alt] : [];
+      }
+
+      function formatWordWithDueum(word, rule) {
+        if (!word) return "";
+        const alts = getDueumDisplayAlts(word, rule);
+        return alts.length > 0 ? `${word}(${alts.join("·")})` : word;
+      }
+
+      // 다음 글자 안내 문구: 예) '름' 또는 '늠'로 시작하는 단어 / '이' 또는 '니'·'리'로 끝나는 단어
+      function getNextSyllablePrompt(word, rule) {
+        if (!word) return null;
+        if (rule === "front") {
+          const target = word[0];
+          const revs = (REV_DUEUM[target] || []).filter((c) => c !== target);
+          const list = [target].concat(revs);
+          return { char: target, text: list.map((c) => `'${c}'`).join(" 또는 ") + "로 끝나는 단어" };
+        }
+        const target = word.slice(-1);
+        const alt = getDueum(target);
+        const list = alt && alt !== target ? [target, alt] : [target];
+        return { char: target, text: list.map((c) => `'${c}'`).join(" 또는 ") + "로 시작하는 단어" };
+      }
+
+      // 테스트/디버그용 (게임 동작에는 영향 없음)
+      if (typeof window !== "undefined") {
+        window.__kkeutDebug = { getDueum, formatWordWithDueum, checkConnect, getNextSyllablePrompt };
+      }
+
       const RULE_INFO = {
         guel: "구엜룰: 두음법칙 허용 · 2글자 이상 · 첫 턴 한방단어 매너 금지",
         norule: "노룰: 두음법칙 허용 · 2글자 이상 · 한방단어 무제한 허용!",
@@ -883,6 +944,14 @@
             tail.className = "hl-syllable";
             tail.textContent = w.slice(-1);
             wordDiv.appendChild(tail);
+          }
+          // 두음법칙 적용 표시: 이름 → 이름(늠) (실제 단어 문자열은 chain에 그대로 유지)
+          const dueumAlts = getDueumDisplayAlts(w, rule);
+          if (dueumAlts.length > 0) {
+            const altSpan = document.createElement("span");
+            altSpan.className = "dueum-alt";
+            altSpan.textContent = `(${dueumAlts.join("·")})`;
+            wordDiv.appendChild(altSpan);
           }
 
           tile.appendChild(meta);
@@ -973,7 +1042,12 @@
       let aiRule = "guel";
       let aiDiff = "normal";
       let timerEnabled = true;
-      let timerLeft = 20;
+      // 체스 클록: 각 플레이어는 20초 뱅크로 시작해, 자기 차례에 쓴 시간만큼만 줄어든다.
+      const AI_BANK_MS = 20000;
+      let aiUserLeftMs = AI_BANK_MS;
+      let aiBotLeftMs = AI_BANK_MS;
+      let aiTurnStartedAt = 0;
+      let aiBotTurnStartedAt = 0;
       let timerHandle = null;
 
       const aiP1Card = document.getElementById("aiP1Card");
@@ -990,6 +1064,8 @@
       const timerBar = document.getElementById("timerBar");
       const timerWrap = document.getElementById("timerWrap");
       const timerToggleBtn = document.getElementById("timerToggleBtn");
+      const aiP1Clock = document.getElementById("aiP1Clock");
+      const aiP2Clock = document.getElementById("aiP2Clock");
 
       function getAiWordPool() {
         const base = window.WORD_BANK || [];
@@ -1424,23 +1500,57 @@
         }
       }
 
-      function startTimer() {
-        stopTimer();
-        if (!timerEnabled || aiTurn !== "me" || aiChain.length === 0) {
+      function formatClockText(ms) {
+        return `⏱ ${(Math.max(0, ms) / 1000).toFixed(1)}초`;
+      }
+
+      function updateAiClocks(userLeftMs) {
+        const uLeft = userLeftMs == null ? aiUserLeftMs : userLeftMs;
+        aiP1Clock.textContent = formatClockText(uLeft);
+        aiP2Clock.textContent = formatClockText(aiBotLeftMs);
+        aiP1Clock.classList.toggle("low", uLeft <= 6000);
+        aiP2Clock.classList.toggle("low", aiBotLeftMs <= 6000);
+        aiP1Clock.classList.toggle("hidden", !timerEnabled);
+        aiP2Clock.classList.toggle("hidden", !timerEnabled);
+      }
+
+      function updateAiTimerBar(userLeftMs) {
+        if (!timerEnabled) {
           timerBar.style.width = "100%";
           timerBar.classList.remove("low");
           return;
         }
-        timerLeft = 20;
-        timerBar.style.width = "100%";
-        timerBar.classList.remove("low");
+        const curLeft = aiTurn === "ai"
+          ? aiBotLeftMs
+          : (userLeftMs == null ? aiUserLeftMs : userLeftMs);
+        const clamped = Math.max(0, Math.min(AI_BANK_MS, curLeft));
+        timerBar.style.width = (clamped / AI_BANK_MS) * 100 + "%";
+        timerBar.classList.toggle("low", curLeft <= 6000);
+      }
+
+      function startTimer() {
+        stopTimer();
+        if (!timerEnabled || aiTurn !== "me" || aiChain.length === 0) {
+          aiTurnStartedAt = 0;
+          updateAiClocks();
+          updateAiTimerBar();
+          return;
+        }
+        // 이번 차례는 남은 시간(aiUserLeftMs)에서 이어서 실시간으로 줄어든다 (20초로 리셋하지 않음)
+        aiTurnStartedAt = Date.now();
+        updateAiClocks(aiUserLeftMs);
+        updateAiTimerBar(aiUserLeftMs);
         timerHandle = setInterval(() => {
-          timerLeft -= 0.25;
-          const pct = Math.max(0, (timerLeft / 20) * 100);
-          timerBar.style.width = pct + "%";
-          if (timerLeft <= 6) timerBar.classList.add("low");
-          if (timerLeft <= 0) {
+          if (aiTurn !== "me" || !aiTurnStartedAt) return;
+          const elapsed = Math.max(0, Date.now() - aiTurnStartedAt);
+          const left = Math.max(0, aiUserLeftMs - elapsed);
+          updateAiClocks(left);
+          updateAiTimerBar(left);
+          if (left <= 0) {
             stopTimer();
+            aiTurnStartedAt = 0;
+            aiUserLeftMs = 0;
+            updateAiClocks(0);
             endAiGame("ai", "시간 초과! 아쉽지만 AI가 이겼어요.");
           }
         }, 250);
@@ -1449,12 +1559,16 @@
       function endAiGame(winner, msg) {
         aiTurn = "over";
         stopTimer();
+        aiTurnStartedAt = 0;
+        aiBotTurnStartedAt = 0;
         aiInput.disabled = true;
         aiSubmitBtn.disabled = true;
         aiP1Card.classList.remove("turn");
         aiP2Card.classList.remove("turn");
         aiFeedback.className = "feedback-msg " + (winner === "me" ? "ok" : "");
         aiFeedback.textContent = msg;
+        updateAiClocks();
+        updateAiTimerBar();
 
         const myCount = aiChain.filter((x) => x.who === "me").length;
         if (winner === "me") {
@@ -1487,27 +1601,25 @@
             : "두음법칙(녀→여, 리→이 등) 자동 적용";
         } else {
           const prevWord = aiChain[aiChain.length - 1].word;
-          if (aiRule === "front") {
-            const target = prevWord[0];
-            aiNextChar.textContent = target;
-            aiPromptText.textContent = `'${target}'로 끝나는 단어!`;
-          } else {
-            const target = prevWord.slice(-1);
-            const alt = getDueum(target);
-            aiNextChar.textContent = target;
-            aiPromptText.textContent = alt
-              ? `'${target}' 또는 '${alt}'로 시작하는 단어!`
-              : `'${target}'로 시작하는 단어!`;
-          }
+          const label = formatWordWithDueum(prevWord, aiRule);
+          const next = getNextSyllablePrompt(prevWord, aiRule);
+          aiNextChar.textContent = next.char;
+          aiPromptText.textContent = `${label} → ${next.text}!`;
           aiPromptSub.textContent = aiTurn === "ai" ? "루카리오 AI가 단어를 고르는 중..." : `현재 ${aiChain.length}단어 연결 중`;
         }
         renderTiles(aiTilesFlow, aiEmpty, aiChain, null, aiRule);
+        updateAiClocks();
+        updateAiTimerBar();
       }
 
       function resetAiGame() {
         stopTimer();
         aiChain = [];
         aiTurn = "me";
+        aiUserLeftMs = AI_BANK_MS;
+        aiBotLeftMs = AI_BANK_MS;
+        aiTurnStartedAt = 0;
+        aiBotTurnStartedAt = 0;
         aiInput.disabled = false;
         aiSubmitBtn.disabled = false;
         aiInput.value = "";
@@ -1537,11 +1649,23 @@
       });
 
       timerToggleBtn.addEventListener("click", () => {
+        const wasOn = timerEnabled;
+        if (wasOn && aiTurn === "me" && aiChain.length > 0 && aiTurnStartedAt) {
+          // 끄기 전에 이번 차례에 쓴 시간을 남은 시간에서 정산
+          const elapsed = Math.max(0, Date.now() - aiTurnStartedAt);
+          aiUserLeftMs = Math.max(0, aiUserLeftMs - elapsed);
+          aiTurnStartedAt = 0;
+        }
         timerEnabled = !timerEnabled;
         timerToggleBtn.classList.toggle("active", timerEnabled);
         timerWrap.classList.toggle("hidden", !timerEnabled);
         if (!timerEnabled) stopTimer();
         else if (aiTurn === "me" && aiChain.length > 0) startTimer();
+        updateAiClocks();
+        updateAiTimerBar();
+        if (wasOn && aiUserLeftMs <= 0 && aiTurn === "me" && aiChain.length > 0) {
+          endAiGame("ai", "시간 초과! 아쉽지만 AI가 이겼어요.");
+        }
       });
 
       document.getElementById("hintBtn").addEventListener("click", () => {
@@ -1604,18 +1728,47 @@
           dueumUsed = chk.dueum;
         }
 
+        // 체스 클록: 이번 차례에 쓴 시간만큼 내 남은 시간에서 차감 (다음 차례에 20초로 리셋되지 않음)
+        if (timerEnabled && aiTurn === "me" && aiChain.length > 0 && aiTurnStartedAt) {
+          const elapsed = Math.max(0, Date.now() - aiTurnStartedAt);
+          const left = Math.max(0, aiUserLeftMs - elapsed);
+          aiUserLeftMs = left;
+          if (left <= 0) {
+            stopTimer();
+            aiTurnStartedAt = 0;
+            updateAiClocks(0);
+            endAiGame("ai", "시간 초과! 아쉽지만 AI가 이겼어요.");
+            return;
+          }
+        }
+        aiTurnStartedAt = 0;
+
         aiChain.push({ word, who: "me", name: "나", dueum: dueumUsed });
         aiInput.value = "";
         aiFeedback.textContent = "";
         aiTurn = "ai";
         stopTimer();
+        aiBotTurnStartedAt = Date.now();
         refreshAiUI();
 
         setTimeout(() => {
           const used = new Set(aiChain.map((x) => x.word));
           const result = pickAiWord(word, used);
+          // AI 차례에 실제로 쓴 시간만큼 AI의 남은 시간에서 차감
+          if (timerEnabled) {
+            const botElapsed = Math.max(0, Date.now() - (aiBotTurnStartedAt || Date.now()));
+            aiBotLeftMs = Math.max(0, aiBotLeftMs - botElapsed);
+          }
+          aiBotTurnStartedAt = 0;
+          if (timerEnabled && aiBotLeftMs <= 0) {
+            aiBotLeftMs = 0;
+            updateAiClocks();
+            endAiGame("me", "시간 초과! AI가 시간을 다 써서 내가 이겼어요!");
+            refreshAiUI();
+            return;
+          }
           if (!result) {
-            endAiGame("me", "와! AI가 막혔어요. 영기님 승리!");
+            endAiGame("me", "와! AI가 막혔어요. 내가 이겼어요!");
             refreshAiUI();
             return;
           }
@@ -1683,6 +1836,8 @@
       const onP2Card = document.getElementById("onP2Card");
       const onP1Name = document.getElementById("onP1Name");
       const onP2Name = document.getElementById("onP2Name");
+      const onP1Clock = document.getElementById("onP1Clock");
+      const onP2Clock = document.getElementById("onP2Clock");
       const onStatusText = document.getElementById("onStatusText");
       const onCreateBtn = document.getElementById("onCreateBtn");
       const onJoinBtn = document.getElementById("onJoinBtn");
@@ -1710,6 +1865,76 @@
       const p2pLinkRow = document.getElementById("p2pLinkRow");
       const p2pLinkInput = document.getElementById("p2pLinkInput");
       const p2pCopyBtn = document.getElementById("p2pCopyBtn");
+
+      // ---- 체스 클록형 누적 타이머 도우미 (온라인) ----
+      // 각 플레이어는 20초 뱅크(p1_left_ms / p2_left_ms)로 시작하고, 자기 차례에 쓴 시간만큼만 줄어든다.
+      function matchPlayerLeftMs(m, playerId) {
+        if (!m) return P2P_TURN_MS;
+        const p1Id = m.player1 ? m.player1.id : null;
+        if (p1Id && playerId === p1Id) {
+          return typeof m.p1_left_ms === "number" ? m.p1_left_ms : P2P_TURN_MS;
+        }
+        return typeof m.p2_left_ms === "number" ? m.p2_left_ms : P2P_TURN_MS;
+      }
+
+      function onlineDisplayLeftMs(m, playerId) {
+        if (!m) return P2P_TURN_MS;
+        const bank = matchPlayerLeftMs(m, playerId);
+        if (m.status === "playing" && m.timer_enabled && m.turn_user_id === playerId) {
+          if (onlineTransport === "p2p" && p2pDeadlineAt) {
+            return Math.max(0, p2pDeadlineAt - Date.now());
+          }
+          if (typeof m.turn_left_ms === "number") return Math.max(0, m.turn_left_ms);
+        }
+        return Math.max(0, bank);
+      }
+
+      function updateOnlineClocks() {
+        const m = onlineMatch;
+        const show = !!(m && m.timer_enabled && m.status && m.status !== "idle");
+        onP1Clock.classList.toggle("hidden", !show);
+        onP2Clock.classList.toggle("hidden", !show);
+        if (!show) return;
+        const p1Left = onlineDisplayLeftMs(m, m.player1 ? m.player1.id : null);
+        const p2Left = onlineDisplayLeftMs(m, m.player2 ? m.player2.id : null);
+        onP1Clock.textContent = formatClockText(p1Left);
+        onP2Clock.textContent = formatClockText(p2Left);
+        onP1Clock.classList.toggle("low", p1Left <= 6000);
+        onP2Clock.classList.toggle("low", p2Left <= 6000);
+      }
+
+      // 방장(authoritative): 지금 차례인 플레이어가 이번 턴에 이미 쓴 시간을 뱅크에서 정산한다.
+      function settleP2PTurnElapsed() {
+        const m = onlineMatch;
+        if (!m || m.status !== "playing" || !m.timer_enabled || !m.turn_deadline) return;
+        const remaining = Math.max(0, m.turn_deadline - Date.now());
+        const curId = m.turn_user_id;
+        if (m.player1 && m.player1.id === curId) {
+          m.p1_left_ms = Math.min(matchPlayerLeftMs(m, curId), remaining);
+        } else {
+          m.p2_left_ms = Math.min(matchPlayerLeftMs(m, curId), remaining);
+        }
+      }
+
+      function finishP2PTimeout() {
+        const m = onlineMatch;
+        if (!m || m.status !== "playing") return;
+        const loserId = m.turn_user_id;
+        const loserIsP1 = !!(m.player1 && m.player1.id === loserId);
+        if (loserIsP1) m.p1_left_ms = 0;
+        else m.p2_left_ms = 0;
+        const winner = (m.player1 && m.player1.id !== loserId) ? m.player1 : m.player2;
+        m.status = "finished";
+        m.winner_id = winner ? winner.id : null;
+        m.turn_user_id = null;
+        m.turn_deadline = 0;
+        p2pDeadlineAt = 0;
+        m.last_note = winner ? `시간 초과! ${winner.name} 님 승리!` : "시간 초과로 대전이 끝났어요.";
+        onFeedback.className = "feedback-msg ok";
+        onFeedback.textContent = m.last_note;
+        broadcastState();
+        renderOnline();
+      }
 
       function getStoredNick() {
         try { return localStorage.getItem("wc_nick") || ""; } catch (_) { return ""; }
@@ -1825,18 +2050,12 @@
         } else if (isPlaying) {
           if (m.chain && m.chain.length > 0) {
             const prevWord = m.chain[m.chain.length - 1].word;
-            if (rule === "front") {
-              const target = prevWord[0];
-              onNextChar.textContent = target;
-              onPromptText.textContent = isMyTurn ? `내 차례! '${target}'로 끝나는 단어` : "상대방이 단어를 입력할 차례예요";
-            } else {
-              const target = prevWord.slice(-1);
-              const alt = getDueum(target);
-              onNextChar.textContent = target;
-              onPromptText.textContent = isMyTurn
-                ? (alt ? `내 차례! '${target}' 또는 '${alt}'로 시작` : `내 차례! '${target}'로 시작`)
-                : "상대방이 단어를 입력할 차례예요";
-            }
+            const label = formatWordWithDueum(prevWord, rule);
+            const next = getNextSyllablePrompt(prevWord, rule);
+            onNextChar.textContent = next.char;
+            onPromptText.textContent = isMyTurn
+              ? `${label} → 내 차례! ${next.text}`
+              : `${label} → 상대방이 단어를 입력할 차례예요`;
           } else {
             onNextChar.textContent = "첫";
             onPromptText.textContent = isMyTurn ? `[${ruleName}] 내 차례! 첫 단어를 입력하세요` : "방장이 첫 단어를 고르는 중...";
@@ -1859,6 +2078,7 @@
         onSubmitBtn.disabled = !isMyTurn;
         onInput.placeholder = rule === "kungtta" ? "3글자 한글 단어를 입력하세요" : "내 차례에 단어를 입력하세요";
         renderTiles(onTilesFlow, onEmpty, m.chain || [], m.player1 ? m.player1.id : null, rule);
+        updateOnlineClocks();
       }
 
       async function fetchOnlineState() {
@@ -1965,9 +2185,20 @@
 
       function serializeMatchForGuest() {
         const copy = Object.assign({}, onlineMatch);
-        copy.turn_left_ms = (onlineMatch.turn_deadline && onlineMatch.status === "playing")
-          ? Math.max(0, onlineMatch.turn_deadline - Date.now())
-          : 0;
+        if (onlineMatch.status === "playing" && onlineMatch.timer_enabled) {
+          const now = Date.now();
+          const curId = onlineMatch.turn_user_id;
+          const isP1 = !!(onlineMatch.player1 && onlineMatch.player1.id === curId);
+          const remaining = onlineMatch.turn_deadline
+            ? Math.max(0, onlineMatch.turn_deadline - now)
+            : matchPlayerLeftMs(onlineMatch, curId);
+          copy.turn_left_ms = remaining;
+          // 현재 차례 플레이어의 남은 시간을 지금 시점 기준으로 반영해 전송
+          if (isP1) copy.p1_left_ms = remaining;
+          else copy.p2_left_ms = remaining;
+        } else {
+          copy.turn_left_ms = 0;
+        }
         delete copy.turn_deadline;
         return copy;
       }
@@ -1980,7 +2211,9 @@
       function resetTurnDeadline() {
         if (!onlineMatch) { p2pDeadlineAt = 0; return; }
         if (onlineMatch.status === "playing" && onlineMatch.timer_enabled) {
-          onlineMatch.turn_deadline = Date.now() + P2P_TURN_MS;
+          // 다음 차례 플레이어의 남은 시간(p1_left_ms/p2_left_ms)에서 이어서 카운트다운 (20초로 리셋하지 않음)
+          const bank = Math.max(0, matchPlayerLeftMs(onlineMatch, onlineMatch.turn_user_id));
+          onlineMatch.turn_deadline = Date.now() + bank;
           p2pDeadlineAt = onlineMatch.turn_deadline;
         } else {
           onlineMatch.turn_deadline = 0;
@@ -1997,6 +2230,10 @@
         if (!word) return { ok: false, error: "단어를 입력해 주세요." };
         if (m.status !== "playing") return { ok: false, error: "진행 중인 대전이 아니에요." };
         if (m.turn_user_id !== playerId) return { ok: false, error: "아직 상대방 차례예요!" };
+        if (m.timer_enabled && m.turn_deadline && Date.now() >= m.turn_deadline) {
+          finishP2PTimeout();
+          return { ok: false, error: "시간 초과로 대전이 끝났어요." };
+        }
         if (!isHangulWord(word, rule)) {
           return {
             ok: false,
@@ -2028,11 +2265,13 @@
           }
           dueumUsed = chk.dueum;
         }
+        // 이번 차례에 쓴 시간만큼 이 플레이어의 남은 시간에서 차감 (다음 차례에 20초로 리셋되지 않음)
+        if (m.timer_enabled && m.turn_deadline) settleP2PTurnElapsed();
         const who = playerId === "host" ? m.player1 : m.player2;
         const name = who ? who.name : "플레이어";
         m.chain.push({ word, user_id: playerId, name, dueum: dueumUsed });
         m.turn_user_id = playerId === "host" ? "guest" : "host";
-        m.last_note = `${name}: '${word}'` + (dueumUsed ? " (두음법칙)" : "");
+        m.last_note = `${name}: '${formatWordWithDueum(word, rule)}'` + (dueumUsed ? " (두음법칙)" : "");
         resetTurnDeadline();
         broadcastState();
         return { ok: true };
@@ -2048,6 +2287,8 @@
         onlineMatch.winner_id = null;
         onlineMatch.chain = [];
         onlineMatch.turn_user_id = "host";
+        onlineMatch.p1_left_ms = P2P_TURN_MS;
+        onlineMatch.p2_left_ms = P2P_TURN_MS;
         onlineMatch.last_note = `[${ruleName}] 다시 대전 시작! ${onlineMatch.player1.name} 님이 첫 단어를 입력해 주세요.`;
         resetTurnDeadline();
         broadcastState();
@@ -2068,6 +2309,8 @@
           onlineMatch.status = "playing";
           onlineMatch.turn_user_id = "host";
           onlineMatch.winner_id = null;
+          onlineMatch.p1_left_ms = P2P_TURN_MS;
+          onlineMatch.p2_left_ms = P2P_TURN_MS;
           onlineMatch.last_note = `[${ruleName}] 대전 시작! ${onlineMatch.player1.name} 님이 첫 단어를 입력해 주세요.`;
           resetTurnDeadline();
           onFeedback.className = "feedback-msg ok";
@@ -2294,7 +2537,9 @@
             chain: [],
             last_note: "상대방을 기다리는 중 · 초대 링크를 복사해 보내세요",
             timer_enabled: onlineTimerEnabled,
-            turn_deadline: 0
+            turn_deadline: 0,
+            p1_left_ms: P2P_TURN_MS,
+            p2_left_ms: P2P_TURN_MS
           };
 
           bindHostPeerEvents();
@@ -2469,26 +2714,17 @@
         if (!m || m.status !== "playing" || !m.timer_enabled || !p2pDeadlineAt) {
           onTimerBar.style.width = "100%";
           onTimerBar.classList.remove("low");
+          updateOnlineClocks();
           return;
         }
-        const left = p2pDeadlineAt - Date.now();
+        const left = Math.max(0, p2pDeadlineAt - Date.now());
         const pct = Math.max(0, Math.min(100, (left / P2P_TURN_MS) * 100));
         onTimerBar.style.width = pct + "%";
         onTimerBar.classList.toggle("low", left <= 6000);
+        updateOnlineClocks();
         if (p2pRole === "host" && left <= 0 && m.turn_user_id) {
-          // 시간 초과: 차례인 사람이 패배 (방장이 판정 후 방송)
-          const loserId = m.turn_user_id;
-          const winner = (m.player1 && m.player1.id !== loserId) ? m.player1 : m.player2;
-          m.status = "finished";
-          m.winner_id = winner ? winner.id : null;
-          m.turn_user_id = null;
-          m.turn_deadline = 0;
-          p2pDeadlineAt = 0;
-          m.last_note = winner ? `시간 초과! ${winner.name} 님 승리!` : "시간 초과로 대전이 끝났어요.";
-          onFeedback.className = "feedback-msg ok";
-          onFeedback.textContent = m.last_note;
-          broadcastState();
-          renderOnline();
+          // 시간 초과: 차례인 사람의 남은 시간이 0 → 패배 (방장이 판정 후 방송)
+          finishP2PTimeout();
         }
       }
 
@@ -2642,8 +2878,12 @@
 
       onTimerToggleBtn.addEventListener("click", () => {
         if (onlineTransport !== "p2p" || p2pRole === "guest") return;
+        const wasOn = onlineTimerEnabled;
         onlineTimerEnabled = !onlineTimerEnabled;
         if (onlineMatch) {
+          if (wasOn && onlineMatch.status === "playing" && onlineMatch.timer_enabled) {
+            settleP2PTurnElapsed();
+          }
           onlineMatch.timer_enabled = onlineTimerEnabled;
           if (onlineMatch.status === "playing") {
             resetTurnDeadline();
