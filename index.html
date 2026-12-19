@@ -855,7 +855,7 @@
       let currentMode = "ai";
 
       function isGameInProgress() {
-        const aiPlaying = (!aiGameOver && aiChain.length > 0);
+        const aiPlaying = (aiTurn !== "over" && aiChain.length > 0);
         const onPlaying = (typeof onlineMatch !== "undefined" && onlineMatch && onlineMatch.status === "playing");
         return aiPlaying || onPlaying;
       }
