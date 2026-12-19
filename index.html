@@ -898,34 +898,45 @@
 
       function getAvailableEdges(ch, usedSet) {
         const alt = getDueum(ch);
-        const raw1 = DEST_EDGES[ch] || [];
-        const raw2 = alt ? (DEST_EDGES[alt] || []) : [];
+        const chars = alt ? [ch, alt] : [ch];
+
+        // If this is a route syllable, restrict to ROUTE / RARE_ROUTE / LOOP words (just like ikki.app!)
+        const routeWords = [];
+        for (let ci = 0; ci < chars.length; ci++) {
+          const c = chars[ci];
+          const r1 = IKKI_ROUTE[c];
+          if (r1) for (let i = 0; i < r1.length; i++) if (!usedSet.has(r1[i])) routeWords.push(r1[i]);
+          const r2 = IKKI_RARE_ROUTE[c];
+          if (r2) for (let i = 0; i < r2.length; i++) if (!usedSet.has(r2[i])) routeWords.push(r2[i]);
+          const r3 = IKKI_LOOP[c];
+          if (r3) for (let i = 0; i < r3.length; i++) if (!usedSet.has(r3[i])) routeWords.push(r3[i]);
+        }
+
         const merged = Object.create(null);
-        const addFrom = (arr) => {
+        if (routeWords.length > 0) {
+          for (let i = 0; i < routeWords.length; i++) {
+            const w = routeWords[i];
+            const d = w[w.length - 1];
+            if (!merged[d]) merged[d] = { dest: d, word: w, count: 1 };
+            else merged[d].count++;
+          }
+          return Object.values(merged);
+        }
+
+        for (let ci = 0; ci < chars.length; ci++) {
+          const arr = DEST_EDGES[chars[ci]] || [];
           for (let i = 0; i < arr.length; i++) {
             const e = arr[i];
-            let firstAvail = null;
+            if (merged[e.dest]) continue;
             for (let j = 0; j < e.words.length; j++) {
               if (!usedSet.has(e.words[j])) {
-                firstAvail = e.words[j];
+                merged[e.dest] = { dest: e.dest, word: e.words[j], count: e.words.length };
                 break;
               }
             }
-            if (firstAvail && !merged[e.dest]) {
-              merged[e.dest] = { dest: e.dest, word: firstAvail, count: e.words.length };
-            }
           }
-        };
-        addFrom(raw1);
-        addFrom(raw2);
-        const res = Object.values(merged);
-        res.sort((a, b) => {
-          const da = getAttackDepth(a.dest);
-          const db = getAttackDepth(b.dest);
-          if (da !== db) return db - da;
-          return a.count - b.count;
-        });
-        return res;
+        }
+        return Object.values(merged).slice(0, 24);
       }
 
       // Real-time df-pn (Proof-Number Search) for route & hard battles
@@ -933,13 +944,12 @@
         const INF = 1e9;
         const deadline = performance.now() + budgetMs;
         let nodes = 0;
-        const MAX_NODES = 60000;
+        const MAX_NODES = 80000;
 
         function solve(ch, thPn, thDn, depth) {
-          if (nodes++ > MAX_NODES || performance.now() > deadline) {
+          if (nodes++ > MAX_NODES || (nodes & 63) === 0 && performance.now() > deadline) {
             return { pn: 1, dn: 1, timeout: true };
           }
-          // Instant static proofs from ikki.app precomputed tables!
           const alt = getDueum(ch);
           const mw1 = IKKI_MUST_ATTACK[ch];
           const mw2 = alt ? IKKI_MUST_ATTACK[alt] : null;
@@ -951,7 +961,7 @@
               return { pn: INF, dn: 0 };
             }
           }
-          if (depth >= 14) {
+          if (depth >= 16) {
             const d = getAttackDepth(ch);
             if (d <= 4) return { pn: 0, dn: INF };
             return { pn: 1, dn: 1 };
@@ -962,16 +972,7 @@
             return { pn: INF, dn: 0 };
           }
 
-          for (let i = 0; i < edges.length; i++) {
-            usedSet.add(edges[i].word);
-            const oppEdges = getAvailableEdges(edges[i].dest, usedSet);
-            usedSet.delete(edges[i].word);
-            if (oppEdges.length === 0) {
-              return { pn: 0, dn: INF, bestEdge: edges[i] };
-            }
-          }
-
-          const children = edges.slice(0, 16).map((e) => ({
+          const children = edges.map((e) => ({
             edge: e,
             pn: 1,
             dn: 1
@@ -980,7 +981,8 @@
           let myPn = 1;
           let myDn = children.length;
 
-          while (myPn < thPn && myDn < thDn && nodes <= MAX_NODES && performance.now() <= deadline) {
+          while (myPn < thPn && myDn < thDn && nodes <= MAX_NODES) {
+            if ((nodes & 63) === 0 && performance.now() > deadline) break;
             let bestIdx = 0;
             let bestDn = children[0].dn;
             let secondDn = INF;
