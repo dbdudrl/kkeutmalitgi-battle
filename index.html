@@ -459,6 +459,35 @@
       border-radius: 12px;
     }
 
+    .p2p-room-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--accent-soft);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+
+    .p2p-code-label {
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--accent);
+    }
+
+    .p2p-code {
+      font-family: "Jua", "Pretendard", sans-serif;
+      font-size: 30px;
+      line-height: 1;
+      letter-spacing: 0.14em;
+      color: var(--ink);
+    }
+
+    #p2pCodeInput {
+      text-align: center;
+      letter-spacing: 0.35em;
+      font-weight: 800;
+    }
+
     .dict-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -609,15 +638,38 @@
           <input class="small-input" id="nickInput" type="text" maxlength="16" placeholder="닉네임 입력 (예: 영기)" />
           <button class="btn btn-secondary" type="submit" style="min-height:44px;">저장</button>
         </form>
-        <div style="font-size:13px; font-weight:700; margin-top:2px;">방 룰 선택</div>
-        <div class="chip-group" id="onRuleGroup">
-          <button class="chip active" data-rule="guel" type="button">구엜룰</button>
-          <button class="chip" data-rule="norule" type="button">노룰</button>
-          <button class="chip" data-rule="front" type="button">앞말잇기</button>
-          <button class="chip" data-rule="kungtta" type="button">쿵따룰(3자)</button>
+        <div id="onRuleWrap" style="display:flex; flex-direction:column; gap:8px;">
+          <div style="font-size:13px; font-weight:700; margin-top:2px;">방 룰 선택</div>
+          <div class="chip-group" id="onRuleGroup">
+            <button class="chip active" data-rule="guel" type="button">구엜룰</button>
+            <button class="chip" data-rule="norule" type="button">노룰</button>
+            <button class="chip" data-rule="front" type="button">앞말잇기</button>
+            <button class="chip" data-rule="kungtta" type="button">쿵따룰(3자)</button>
+          </div>
         </div>
-        <div class="share-tip">
+        <div class="share-tip" id="onShareTip">
           친구와 온라인 대전을 하려면 화면 위 <b>⋯ → 공유</b>에서 친구를 초대하세요. 초대받은 친구가 수락하면 이 방에 바로 들어와 번갈아 대결할 수 있어요!
+        </div>
+      </div>
+
+      <!-- P2P 방 코드 / 초대 (별도 서버 없는 정적 배포용 · PeerJS WebRTC 직결) -->
+      <div class="online-setup hidden" id="p2pBox">
+        <div style="font-size:14px; font-weight:700;">🔑 방 코드로 참가</div>
+        <form class="inline-form" id="p2pJoinForm">
+          <input class="small-input" id="p2pCodeInput" type="text" inputmode="numeric" maxlength="4" placeholder="4자리 방 코드 (예: 4829)" autocomplete="off" />
+          <button class="btn btn-secondary" id="p2pJoinBtn" type="submit" style="min-height:44px;">코드로 참가</button>
+        </form>
+        <div class="p2p-room-row hidden" id="p2pRoomRow">
+          <div class="p2p-code-label">방 코드</div>
+          <div class="p2p-code" id="p2pCodeText">----</div>
+        </div>
+        <div class="inline-form hidden" id="p2pLinkRow">
+          <input class="small-input" id="p2pLinkInput" type="text" readonly />
+          <button class="btn btn-primary" id="p2pCopyBtn" type="button" style="min-height:44px;">초대 링크 복사</button>
+        </div>
+        <div class="share-tip" id="p2pTip">
+          위 <b>새 방 만들기</b>를 누르면 4자리 방 코드와 초대 링크가 생겨요.<br>
+          친구는 링크를 열거나 <b>방 코드</b>를 입력해 참가하면 돼요. 별도 서버 없이 두 브라우저가 직접 연결되며, 둘 다 창을 열어 두고 있어야 대전이 이어져요!
         </div>
       </div>
 
@@ -636,10 +688,16 @@
         <div class="controls-row">
           <div id="onStatusText" style="font-size:13px; font-weight:700; color:var(--ink-sub);">불러오는 중...</div>
           <div class="chip-group">
+            <button class="chip active hidden" id="onTimerToggleBtn" type="button">20초</button>
             <button class="chip" id="onCreateBtn" type="button">새 방 만들기</button>
             <button class="chip hidden" id="onJoinBtn" type="button" style="background:var(--p1); color:#fff; border-color:var(--p1);">참여하기</button>
+            <button class="chip hidden" id="onRematchBtn" type="button" style="background:var(--accent); color:#fff; border-color:var(--accent);">다시하기</button>
             <button class="chip hidden" id="onResignBtn" type="button" style="color:var(--p2);">기권/닫기</button>
           </div>
+        </div>
+        <div class="rule-desc" id="onRuleDesc">구엜룰: 두음법칙 허용 · 2글자 이상 · 첫 턴 한방단어 매너 금지</div>
+        <div class="timer-bar-wrap hidden" id="onTimerWrap">
+          <div class="timer-bar" id="onTimerBar"></div>
         </div>
       </div>
 
@@ -870,7 +928,7 @@
         dictSection.classList.add("hidden");
       });
 
-      tabOnline.addEventListener("click", () => {
+      function showOnlineTab() {
         currentMode = "online";
         tabOnline.classList.add("active");
         tabAi.classList.remove("active");
@@ -878,7 +936,15 @@
         onlineSection.classList.remove("hidden");
         aiSection.classList.add("hidden");
         dictSection.classList.add("hidden");
-        fetchOnlineState();
+        if (onlineTransport === "backend") fetchOnlineState();
+        else renderOnline();
+      }
+
+      tabOnline.addEventListener("click", () => {
+        showOnlineTab();
+        if (onlineTransport === "detecting") {
+          initOnline().then(() => { if (currentMode === "online") renderOnline(); });
+        }
       });
 
       tabDict.addEventListener("click", () => {
@@ -1570,9 +1636,46 @@
       refreshAiUI();
 
       // ---- Online Multiplayer Logic ----
+      // Flask 백엔드(/api/online/state 또는 /api/state)가 있으면 기존 서버 대전 API를 사용하고,
+      // 정적 배포(Vercel · GitHub Pages)처럼 서버가 없으면 PeerJS WebRTC P2P 방 모드로 자동 전환합니다.
+      //  · 방장(host): 4자리 방 코드 생성 → PeerJS ID `kkeut-battle-XXXX` → 상대 입장 대기
+      //  · 손님(guest): `?room=XXXX` 링크 또는 방 코드 입력 → 방장에게 join 전송 → state 실시간 수신
+      //  · 단어 판정·턴 진행·타이머는 방장이 권위(authoritative)를 갖고 검증한 뒤 전체 state를 방송합니다.
+      const RULE_NAMES = { guel: "구엜룰", norule: "노룰", front: "앞말잇기", kungtta: "쿵따룰" };
+      const PEER_PREFIX = "kkeut-battle-";
+      const PEERJS_URLS = [
+        "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js",
+        "https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"
+      ];
+      const PEER_CONFIG = {
+        iceServers: [
+          { urls: "stun:stun.l.google.com:19302" },
+          { urls: "stun:stun1.l.google.com:19302" },
+          { urls: "stun:stun.cloudflare.com:3478" }
+        ]
+      };
+      const P2P_TURN_MS = 20000;
+
       let onlineMe = { id: "", nickname: "" };
       let onlineMatch = (window.initialData && window.initialData.match) || null;
       let selectedOnRule = "guel";
+
+      // "detecting" → "backend"(Flask 서버) | "p2p"(정적 배포 · PeerJS WebRTC)
+      let onlineTransport = "detecting";
+      let onlineInitPromise = null;
+      let onlineTimerEnabled = true;
+
+      // P2P 상태
+      let peer = null;             // PeerJS 인스턴스 (방장·손님 모두)
+      let p2pConn = null;          // DataConnection (방장: 손님과의 연결 / 손님: 방장과의 연결)
+      let p2pRole = null;          // "host" | "guest" | null
+      let p2pCode = null;          // 4자리 방 코드
+      let p2pDeadlineAt = 0;       // 이 기기 시계 기준 턴 마감 시각 (ms)
+      let p2pTicker = null;
+      let p2pConnecting = false;
+      let p2pPendingWord = null;   // 손님이 보낸 단어의 판정 대기
+      let p2pJoinTimer = null;
+      let peerJsPromise = null;
 
       const nickInput = document.getElementById("nickInput");
       const onP1Card = document.getElementById("onP1Card");
@@ -1583,6 +1686,13 @@
       const onCreateBtn = document.getElementById("onCreateBtn");
       const onJoinBtn = document.getElementById("onJoinBtn");
       const onResignBtn = document.getElementById("onResignBtn");
+      const onRematchBtn = document.getElementById("onRematchBtn");
+      const onTimerToggleBtn = document.getElementById("onTimerToggleBtn");
+      const onTimerWrap = document.getElementById("onTimerWrap");
+      const onTimerBar = document.getElementById("onTimerBar");
+      const onRuleWrap = document.getElementById("onRuleWrap");
+      const onRuleDesc = document.getElementById("onRuleDesc");
+      const onShareTip = document.getElementById("onShareTip");
       const onNextChar = document.getElementById("onNextChar");
       const onPromptText = document.getElementById("onPromptText");
       const onPromptSub = document.getElementById("onPromptSub");
@@ -1591,24 +1701,55 @@
       const onFeedback = document.getElementById("onFeedback");
       const onInput = document.getElementById("onInput");
       const onSubmitBtn = document.getElementById("onSubmitBtn");
+      const p2pBox = document.getElementById("p2pBox");
+      const p2pJoinForm = document.getElementById("p2pJoinForm");
+      const p2pCodeInput = document.getElementById("p2pCodeInput");
+      const p2pRoomRow = document.getElementById("p2pRoomRow");
+      const p2pCodeText = document.getElementById("p2pCodeText");
+      const p2pLinkRow = document.getElementById("p2pLinkRow");
+      const p2pLinkInput = document.getElementById("p2pLinkInput");
+      const p2pCopyBtn = document.getElementById("p2pCopyBtn");
+
+      function getStoredNick() {
+        try { return localStorage.getItem("wc_nick") || ""; } catch (_) { return ""; }
+      }
+      function storeNick(nick) {
+        try { localStorage.setItem("wc_nick", nick); } catch (_) {}
+      }
+      if (!nickInput.value) {
+        const savedNick = getStoredNick();
+        if (savedNick) nickInput.value = savedNick;
+      }
 
       document.getElementById("onRuleGroup").addEventListener("click", (e) => {
         const btn = e.target.closest("[data-rule]");
         if (!btn) return;
+        if (onlineTransport === "p2p" && p2pRole === "guest") return; // 손님은 방장이 정한 룰로 대전
         selectedOnRule = btn.dataset.rule;
         document.querySelectorAll("#onRuleGroup .chip").forEach((c) => c.classList.remove("active"));
         btn.classList.add("active");
+        if (onlineTransport === "p2p" && p2pRole === "host" && onlineMatch && onlineMatch.status === "waiting") {
+          onlineMatch.rule = selectedOnRule;
+          onlineMatch.rule_name = RULE_NAMES[selectedOnRule] || "구엜룰";
+        }
+        renderOnline();
       });
 
       function renderOnline() {
-        const m = onlineMatch || { status: "idle", rule: "guel", rule_name: "구엜룰", chain: [] };
+        const m = onlineMatch || { status: "idle", rule: selectedOnRule, rule_name: RULE_NAMES[selectedOnRule] || "구엜룰", chain: [] };
         const rule = m.rule || "guel";
-        const ruleName = m.rule_name || "구엜룰";
+        const ruleName = m.rule_name || RULE_NAMES[rule] || "구엜룰";
+        const isBackend = onlineTransport === "backend";
+        const isP2P = onlineTransport === "p2p";
+
         onP1Name.textContent = m.player1 ? m.player1.name : "빈 자리";
         onP2Name.textContent = m.player2 ? m.player2.name : "빈 자리";
+        onP1Card.querySelector(".player-role").textContent = isP2P ? "방장 · P1" : "플레이어 1";
+        onP2Card.querySelector(".player-role").textContent = isP2P ? "손님 · P2" : "플레이어 2";
 
         const isPlaying = m.status === "playing";
         const isWaiting = m.status === "waiting";
+        const isFinished = m.status === "finished";
         const isMyTurn = isPlaying && onlineMe.id && m.turn_user_id === onlineMe.id;
         const amParticipant = onlineMe.id && (
           (m.player1 && m.player1.id === onlineMe.id) ||
@@ -1618,22 +1759,68 @@
         onP1Card.classList.toggle("turn", isPlaying && m.player1 && m.turn_user_id === m.player1.id);
         onP2Card.classList.toggle("turn", isPlaying && m.player2 && m.turn_user_id === m.player2.id);
 
-        onJoinBtn.classList.toggle("hidden", !(isWaiting && onlineMe.id && (!m.player1 || m.player1.id !== onlineMe.id)));
-        onResignBtn.classList.toggle("hidden", !((isPlaying || isWaiting) && amParticipant));
+        // 백엔드 모드: 기존 '참여하기' 버튼 (P2P는 초대 링크/방 코드로만 참가)
+        onJoinBtn.classList.toggle("hidden", !(isBackend && isWaiting && onlineMe.id && (!m.player1 || m.player1.id !== onlineMe.id)));
+
+        // 기권/닫기 버튼
+        const showResign = isP2P
+          ? !!(amParticipant && p2pRole && (isPlaying || isWaiting || isFinished))
+          : !!((isPlaying || isWaiting) && amParticipant);
+        onResignBtn.classList.toggle("hidden", !showResign);
+        if (isP2P) {
+          onResignBtn.textContent = isPlaying ? "기권" : (p2pRole === "host" ? "방 닫기" : "나가기");
+        } else {
+          onResignBtn.textContent = "기권/닫기";
+        }
+
+        // 다시하기: P2P에서 대전이 끝났고 서로 연결되어 있을 때
+        const canRematch = isP2P && isFinished && !!p2pRole && !!(p2pConn && p2pConn.open);
+        onRematchBtn.classList.toggle("hidden", !canRematch);
+
+        // P2P 전용 UI
+        p2pBox.classList.toggle("hidden", !isP2P);
+        onShareTip.classList.toggle("hidden", isP2P);
+        onTimerToggleBtn.classList.toggle("hidden", !(isP2P && p2pRole !== "guest"));
+        onRuleWrap.classList.toggle("hidden", isP2P && p2pRole === "guest");
+
+        if (isP2P) {
+          const inRoom = !!p2pRole && !!p2pCode && (isWaiting || isPlaying || isFinished);
+          const isHostRoom = inRoom && p2pRole === "host";
+          p2pJoinForm.classList.toggle("hidden", !!(p2pRole && (isWaiting || isPlaying)));
+          p2pRoomRow.classList.toggle("hidden", !inRoom);
+          p2pCodeText.textContent = inRoom ? p2pCode : "----";
+          p2pLinkRow.classList.toggle("hidden", !isHostRoom);
+          if (isHostRoom) {
+            const link = buildInviteLink(p2pCode);
+            if (p2pLinkInput.value !== link) p2pLinkInput.value = link;
+          }
+          const timerView = p2pRole === "guest" ? !!m.timer_enabled : onlineTimerEnabled;
+          onTimerToggleBtn.classList.toggle("active", timerView);
+        }
+        onTimerWrap.classList.toggle("hidden", !(isPlaying && isP2P && !!m.timer_enabled));
 
         onStatusText.textContent = m.last_note || "";
 
-        if (m.status === "finished") {
-          const winnerName = m.winner_id && m.player1 && m.winner_id === m.player1.id
-            ? m.player1.name
-            : (m.player2 ? m.player2.name : "승자");
+        if (isFinished) {
+          let winnerName = "";
+          if (m.winner_id) {
+            if (m.player1 && m.winner_id === m.player1.id) winnerName = m.player1.name;
+            else if (m.player2 && m.winner_id === m.player2.id) winnerName = m.player2.name;
+          }
           onNextChar.textContent = "끝";
-          onPromptText.textContent = `${winnerName} 님 승리!`;
-          onPromptSub.textContent = `[${ruleName}] ‘새 방 만들기’로 다시 시작할 수 있어요`;
+          onPromptText.textContent = winnerName ? `${winnerName} 님 승리!` : "대전이 종료되었어요";
+          onPromptSub.textContent = isP2P
+            ? (canRematch ? `[${ruleName}] ‘다시하기’로 한 판 더! (룰 다시 고르기 가능)` : `[${ruleName}] ‘새 방 만들기’로 다시 시작할 수 있어요`)
+            : `[${ruleName}] ‘새 방 만들기’로 다시 시작할 수 있어요`;
         } else if (isWaiting) {
           onNextChar.textContent = "대기";
-          onPromptText.textContent = `[${ruleName}] 상대방 입장을 기다리는 중...`;
-          onPromptSub.textContent = "친구가 들어오면 바로 시작해요";
+          if (isP2P) {
+            onPromptText.textContent = `[${ruleName}] 상대방을 기다리는 중`;
+            onPromptSub.textContent = p2pCode ? `방 코드 ${p2pCode} · 초대 링크를 복사해 보내세요` : "초대 링크를 복사해 보내세요";
+          } else {
+            onPromptText.textContent = `[${ruleName}] 상대방 입장을 기다리는 중...`;
+            onPromptSub.textContent = "친구가 들어오면 바로 시작해요";
+          }
         } else if (isPlaying) {
           if (m.chain && m.chain.length > 0) {
             const prevWord = m.chain[m.chain.length - 1].word;
@@ -1657,8 +1844,15 @@
         } else {
           onNextChar.textContent = "?";
           onPromptText.textContent = "새 방을 만들어 대전을 시작하세요";
-          onPromptSub.textContent = "위에서 룰을 고른 뒤 ‘새 방 만들기’를 누르세요";
+          onPromptSub.textContent = isP2P
+            ? "위에서 룰을 고른 뒤 ‘새 방 만들기’ · 또는 친구에게 받은 방 코드로 참가"
+            : "위에서 룰을 고른 뒤 ‘새 방 만들기’를 누르세요";
         }
+
+        const descRule = (isP2P && p2pRole === "host" && (m.status === "waiting" || m.status === "finished" || m.status === "idle"))
+          ? selectedOnRule
+          : (m.rule || selectedOnRule);
+        onRuleDesc.textContent = RULE_INFO[descRule] || RULE_INFO.guel || "";
 
         onInput.disabled = !isMyTurn;
         onSubmitBtn.disabled = !isMyTurn;
@@ -1667,6 +1861,7 @@
       }
 
       async function fetchOnlineState() {
+        if (onlineTransport !== "backend") return;
         try {
           const res = await fetch("api/state");
           if (!res.ok) return;
@@ -1686,10 +1881,674 @@
         }
       }
 
+      // ---- P2P helpers ----
+      function buildInviteLink(code) {
+        const base = (location.origin && location.origin !== "null")
+          ? location.origin + location.pathname
+          : location.href.split("?")[0].split("#")[0];
+        return base + "?room=" + code;
+      }
+
+      function normalizeRoomCode(raw) {
+        const digits = String(raw == null ? "" : raw).replace(/[^0-9]/g, "");
+        return digits.length === 4 ? digits : null;
+      }
+
+      function loadPeerJs() {
+        if (window.Peer) return Promise.resolve(window.Peer);
+        if (peerJsPromise) return peerJsPromise;
+        peerJsPromise = new Promise((resolve, reject) => {
+          let idx = 0;
+          const tryLoad = () => {
+            if (idx >= PEERJS_URLS.length) {
+              peerJsPromise = null;
+              reject(new Error("PeerJS 라이브러리를 불러오지 못했어요."));
+              return;
+            }
+            const s = document.createElement("script");
+            s.src = PEERJS_URLS[idx++];
+            s.async = true;
+            s.onload = () => { if (window.Peer) resolve(window.Peer); else tryLoad(); };
+            s.onerror = () => { s.remove(); tryLoad(); };
+            document.head.appendChild(s);
+          };
+          tryLoad();
+        });
+        return peerJsPromise;
+      }
+
+      function p2pErrorMessage(err, fallback) {
+        const t = err && err.type;
+        if (t === "peer-unavailable") return "방을 찾을 수 없어요. 방 코드를 확인해 주세요.";
+        if (t === "unavailable-id") return "방 코드가 겹쳤어요. 다시 시도해 주세요.";
+        if (t === "browser-incompatible") return "이 브라우저는 WebRTC를 지원하지 않아 온라인 대전을 할 수 없어요.";
+        if (t === "network" || t === "server-error" || t === "socket-error" || t === "socket-closed") {
+          return "연결 서버에 접속하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.";
+        }
+        if (t === "webrtc") return "상대와의 직접 연결(WebRTC)에 실패했어요. 다른 네트워크에서 다시 시도해 주세요.";
+        if (err && err.message === "timeout") return "응답이 없어요. 잠시 후 다시 시도해 주세요.";
+        return fallback + (err && err.message ? ` (${err.message})` : "");
+      }
+
+      function teardownP2P(keepMatch) {
+        p2pConnecting = false;
+        p2pPendingWord = null;
+        if (p2pJoinTimer) { clearTimeout(p2pJoinTimer); p2pJoinTimer = null; }
+        const oldConn = p2pConn;
+        const oldPeer = peer;
+        p2pConn = null;
+        peer = null;
+        p2pRole = null;
+        p2pCode = null;
+        p2pDeadlineAt = 0;
+        if (oldConn) {
+          try { oldConn.removeAllListeners && oldConn.removeAllListeners(); } catch (_) {}
+          try { oldConn.close(); } catch (_) {}
+        }
+        if (oldPeer) {
+          try { oldPeer.removeAllListeners && oldPeer.removeAllListeners(); } catch (_) {}
+          try { oldPeer.destroy(); } catch (_) {}
+        }
+        if (!keepMatch) {
+          onlineMatch = null;
+          onlineMe = { id: "", nickname: nickInput.value.trim() || getStoredNick() };
+        }
+      }
+
+      function sendToPeer(payload) {
+        if (p2pConn && p2pConn.open) {
+          try { p2pConn.send(payload); return true; } catch (err) { console.warn("[p2p] send failed", err); }
+        }
+        return false;
+      }
+
+      function serializeMatchForGuest() {
+        const copy = Object.assign({}, onlineMatch);
+        copy.turn_left_ms = (onlineMatch.turn_deadline && onlineMatch.status === "playing")
+          ? Math.max(0, onlineMatch.turn_deadline - Date.now())
+          : 0;
+        delete copy.turn_deadline;
+        return copy;
+      }
+
+      function broadcastState() {
+        if (p2pRole !== "host" || !onlineMatch) return;
+        sendToPeer({ type: "state", match: serializeMatchForGuest() });
+      }
+
+      function resetTurnDeadline() {
+        if (!onlineMatch) { p2pDeadlineAt = 0; return; }
+        if (onlineMatch.status === "playing" && onlineMatch.timer_enabled) {
+          onlineMatch.turn_deadline = Date.now() + P2P_TURN_MS;
+          p2pDeadlineAt = onlineMatch.turn_deadline;
+        } else {
+          onlineMatch.turn_deadline = 0;
+          p2pDeadlineAt = 0;
+        }
+      }
+
+      // 방장 권위 단어 판정: AI 대전과 같은 isHangulWord / DICT_SET / checkConnect / getDueum 로직 사용
+      function hostApplyMove(playerId, word) {
+        const m = onlineMatch;
+        if (onlineTransport !== "p2p" || p2pRole !== "host" || !m) return { ok: false, error: "방장만 단어를 판정할 수 있어요." };
+        const rule = m.rule || "guel";
+        word = String(word == null ? "" : word).trim();
+        if (!word) return { ok: false, error: "단어를 입력해 주세요." };
+        if (m.status !== "playing") return { ok: false, error: "진행 중인 대전이 아니에요." };
+        if (m.turn_user_id !== playerId) return { ok: false, error: "아직 상대방 차례예요!" };
+        if (!isHangulWord(word, rule)) {
+          return {
+            ok: false,
+            error: rule === "kungtta"
+              ? "쿵따룰에서는 한글 3글자 단어만 입력할 수 있어요."
+              : "한글 2글자 이상 단어를 입력해 주세요."
+          };
+        }
+        if (DICT_SET.size > 0 && !DICT_SET.has(word)) {
+          return { ok: false, error: `'${word}'는 사전에 없는 단어예요.` };
+        }
+        if (m.chain.some((x) => x.word === word)) {
+          return { ok: false, error: `'${word}'는 이미 나온 단어예요.` };
+        }
+        let dueumUsed = false;
+        if (m.chain.length > 0) {
+          const prevWord = m.chain[m.chain.length - 1].word;
+          const chk = checkConnect(prevWord, word, rule);
+          if (!chk.ok) {
+            if (rule === "front") {
+              return { ok: false, error: `'${prevWord[0]}'로 끝나야 해요.` };
+            }
+            const target = prevWord.slice(-1);
+            const alt = getDueum(target);
+            return {
+              ok: false,
+              error: alt ? `'${target}' 또는 '${alt}'로 시작해야 해요.` : `'${target}'로 시작해야 해요.`
+            };
+          }
+          dueumUsed = chk.dueum;
+        }
+        const who = playerId === "host" ? m.player1 : m.player2;
+        const name = who ? who.name : "플레이어";
+        m.chain.push({ word, user_id: playerId, name, dueum: dueumUsed });
+        m.turn_user_id = playerId === "host" ? "guest" : "host";
+        m.last_note = `${name}: '${word}'` + (dueumUsed ? " (두음법칙)" : "");
+        resetTurnDeadline();
+        broadcastState();
+        return { ok: true };
+      }
+
+      function hostStartRematch() {
+        if (!onlineMatch || p2pRole !== "host") return;
+        const rule = selectedOnRule || onlineMatch.rule || "guel";
+        const ruleName = RULE_NAMES[rule] || "구엜룰";
+        onlineMatch.rule = rule;
+        onlineMatch.rule_name = ruleName;
+        onlineMatch.status = "playing";
+        onlineMatch.winner_id = null;
+        onlineMatch.chain = [];
+        onlineMatch.turn_user_id = "host";
+        onlineMatch.last_note = `[${ruleName}] 다시 대전 시작! ${onlineMatch.player1.name} 님이 첫 단어를 입력해 주세요.`;
+        resetTurnDeadline();
+        broadcastState();
+        renderOnline();
+      }
+
+      function handleGuestMessage(raw) {
+        if (!raw || typeof raw !== "object") return;
+        const type = raw.type;
+        if (type === "join") {
+          if (!onlineMatch || onlineMatch.status !== "waiting") {
+            sendToPeer({ type: "error", error: "지금은 참가할 수 없는 방이에요." });
+            return;
+          }
+          const guestName = String(raw.nickname || "도전자").trim().slice(0, 16) || "도전자";
+          const ruleName = onlineMatch.rule_name || RULE_NAMES[onlineMatch.rule] || "구엜룰";
+          onlineMatch.player2 = { id: "guest", name: guestName };
+          onlineMatch.status = "playing";
+          onlineMatch.turn_user_id = "host";
+          onlineMatch.winner_id = null;
+          onlineMatch.last_note = `[${ruleName}] 대전 시작! ${onlineMatch.player1.name} 님이 첫 단어를 입력해 주세요.`;
+          resetTurnDeadline();
+          onFeedback.className = "feedback-msg ok";
+          onFeedback.textContent = `${guestName} 님이 입장했어요!`;
+          broadcastState();
+          renderOnline();
+          return;
+        }
+        if (type === "move") {
+          const word = String(raw.word == null ? "" : raw.word).trim();
+          const result = hostApplyMove("guest", word);
+          if (!result.ok) {
+            sendToPeer({ type: "error", error: result.error });
+          }
+          renderOnline();
+          return;
+        }
+        if (type === "resign") {
+          if (onlineMatch && onlineMatch.status === "playing") {
+            onlineMatch.status = "finished";
+            onlineMatch.winner_id = onlineMatch.player1 ? onlineMatch.player1.id : null;
+            onlineMatch.turn_user_id = null;
+            onlineMatch.turn_deadline = 0;
+            p2pDeadlineAt = 0;
+            onlineMatch.last_note = `[${onlineMatch.rule_name || "대전"}] 상대방이 기권했어요. ${onlineMatch.player1 ? onlineMatch.player1.name : ""} 님 승리!`;
+            onFeedback.className = "feedback-msg ok";
+            onFeedback.textContent = onlineMatch.last_note;
+            broadcastState();
+            renderOnline();
+          }
+          return;
+        }
+        if (type === "rematch") {
+          if (onlineMatch && onlineMatch.status === "finished") {
+            hostStartRematch();
+          }
+          return;
+        }
+        if (type === "setNick") {
+          if (onlineMatch && onlineMatch.player2) {
+            const guestName = String(raw.nickname || "").trim().slice(0, 16);
+            if (guestName) {
+              onlineMatch.player2.name = guestName;
+              broadcastState();
+              renderOnline();
+            }
+          }
+        }
+      }
+
+      function handleGuestDisconnect() {
+        if (p2pRole !== "host") return;
+        p2pConn = null;
+        p2pPendingWord = null;
+        if (onlineMatch && onlineMatch.status === "playing") {
+          onlineMatch.status = "finished";
+          onlineMatch.winner_id = onlineMatch.player1 ? onlineMatch.player1.id : null;
+          onlineMatch.turn_user_id = null;
+          onlineMatch.turn_deadline = 0;
+          p2pDeadlineAt = 0;
+          onlineMatch.last_note = "상대방과의 연결이 끊어졌어요. ‘새 방 만들기’로 다시 초대해 주세요.";
+          onFeedback.className = "feedback-msg";
+          onFeedback.textContent = "상대방과의 연결이 끊어졌어요.";
+        } else if (onlineMatch && onlineMatch.status === "waiting") {
+          onlineMatch.last_note = "상대방을 기다리는 중 · 초대 링크를 복사해 보내세요";
+        }
+        renderOnline();
+      }
+
+      function handleHostDisconnect() {
+        if (p2pRole !== "guest") return;
+        p2pConnecting = false;
+        p2pPendingWord = null;
+        p2pDeadlineAt = 0;
+        if (p2pJoinTimer) { clearTimeout(p2pJoinTimer); p2pJoinTimer = null; }
+        if (onlineMatch && onlineMatch.status === "playing") {
+          onlineMatch.status = "finished";
+          onlineMatch.winner_id = null;
+          onlineMatch.turn_user_id = null;
+          onlineMatch.last_note = "방장과의 연결이 끊어졌어요. 새 방을 만들거나 다른 방 코드로 참가해 주세요.";
+        } else {
+          onlineMatch = null;
+        }
+        onFeedback.className = "feedback-msg";
+        onFeedback.textContent = "방장과의 연결이 끊어졌어요.";
+        renderOnline();
+      }
+
+      function handleHostMessage(raw) {
+        if (!raw || typeof raw !== "object") return;
+        if (raw.type === "state" && raw.match) {
+          const m = raw.match;
+          const prevLen = onlineMatch && onlineMatch.chain ? onlineMatch.chain.length : 0;
+          onlineMatch = m;
+          if (m.status === "playing" && m.timer_enabled && m.turn_left_ms > 0) {
+            p2pDeadlineAt = Date.now() + m.turn_left_ms;
+          } else {
+            p2pDeadlineAt = 0;
+          }
+          if (p2pPendingWord && m.chain && m.chain.length > prevLen) {
+            onInput.value = "";
+          }
+          p2pPendingWord = null;
+          p2pConnecting = false;
+          if (p2pJoinTimer) { clearTimeout(p2pJoinTimer); p2pJoinTimer = null; }
+          onFeedback.className = "feedback-msg ok";
+          onFeedback.textContent = "";
+          renderOnline();
+          return;
+        }
+        if (raw.type === "error") {
+          p2pPendingWord = null;
+          p2pConnecting = false;
+          onFeedback.className = "feedback-msg";
+          onFeedback.textContent = raw.error || "입력할 수 없는 단어예요.";
+        }
+      }
+
+      function bindHostPeerEvents() {
+        if (!peer) return;
+        peer.on("connection", (c) => {
+          if (p2pConn && p2pConn.open) {
+            // 이미 손님이 입장한 방 → 새 연결은 정중히 거절
+            try {
+              c.on("open", () => {
+                try { c.send({ type: "error", error: "이미 대전 중인 방이에요." }); } catch (_) {}
+                setTimeout(() => { try { c.close(); } catch (_) {} }, 300);
+              });
+            } catch (_) {}
+            return;
+          }
+          p2pConn = c;
+          c.on("data", (msg) => handleGuestMessage(msg));
+          c.on("close", () => { if (p2pConn === c) handleGuestDisconnect(); });
+          c.on("error", (err) => { console.warn("[p2p] conn error", err); });
+        });
+        peer.on("disconnected", () => {
+          // 시그널링 서버 연결이 끊기면 재연결 시도 (이미 맺어진 대전은 유지)
+          if (peer && !peer.destroyed) {
+            setTimeout(() => { try { if (peer && !peer.destroyed) peer.reconnect(); } catch (_) {} }, 1200);
+          }
+        });
+        peer.on("error", (err) => {
+          console.warn("[p2p] host peer error", err);
+          const t = err && err.type;
+          if (t === "network" || t === "server-error" || t === "socket-error" || t === "socket-closed") {
+            onFeedback.className = "feedback-msg";
+            onFeedback.textContent = "연결 서버에 문제가 생겼어요. 잠시 후 다시 시도해 주세요.";
+          }
+        });
+      }
+
+      async function p2pCreateRoom() {
+        if (p2pConnecting) return;
+        p2pConnecting = true;
+        try {
+          const inputNick = nickInput.value.trim();
+          const nick = (inputNick || getStoredNick() || "방장").slice(0, 16);
+          if (inputNick) storeNick(nick);
+          if (!nickInput.value) nickInput.value = nick;
+          onFeedback.className = "feedback-msg ok";
+          onFeedback.textContent = "방을 만드는 중...";
+
+          teardownP2P(true);
+          const PeerCtor = await loadPeerJs();
+
+          const rule = selectedOnRule || "guel";
+          const ruleName = RULE_NAMES[rule] || "구엜룰";
+
+          const tryOpen = (code) => new Promise((resolve, reject) => {
+            const p = new PeerCtor(PEER_PREFIX + code, { config: PEER_CONFIG, debug: 1 });
+            let settled = false;
+            p.on("open", () => {
+              if (settled) return;
+              settled = true;
+              try { p.off("error", onErr); } catch (_) {}
+              resolve({ pr: p, code });
+            });
+            const onErr = (err) => {
+              if (settled) return;
+              settled = true;
+              try { p.destroy(); } catch (_) {}
+              reject(err);
+            };
+            p.on("error", onErr);
+          });
+
+          // 4자리 방 코드 생성 (이미 쓰이는 코드면 다른 코드로 재시도)
+          let opened = null;
+          for (let attempt = 0; attempt < 5 && !opened; attempt++) {
+            const code = String(1000 + Math.floor(Math.random() * 9000));
+            try {
+              opened = await tryOpen(code);
+            } catch (err) {
+              if (err && err.type === "unavailable-id") continue;
+              throw err;
+            }
+          }
+          if (!opened) throw new Error("방 코드를 만들지 못했어요. 다시 시도해 주세요.");
+
+          peer = opened.pr;
+          p2pCode = opened.code;
+          p2pRole = "host";
+          onlineMe = { id: "host", nickname: nick };
+
+          onlineMatch = {
+            status: "waiting",
+            rule,
+            rule_name: ruleName,
+            player1: { id: "host", name: nick },
+            player2: null,
+            turn_user_id: "host",
+            winner_id: null,
+            chain: [],
+            last_note: "상대방을 기다리는 중 · 초대 링크를 복사해 보내세요",
+            timer_enabled: onlineTimerEnabled,
+            turn_deadline: 0
+          };
+
+          bindHostPeerEvents();
+          onFeedback.className = "feedback-msg ok";
+          onFeedback.textContent = `방이 열렸어요! 방 코드 ${p2pCode} · 초대 링크를 복사해 친구에게 보내세요.`;
+          renderOnline();
+        } catch (err) {
+          console.error("[p2p] create failed", err);
+          teardownP2P();
+          onFeedback.className = "feedback-msg";
+          onFeedback.textContent = p2pErrorMessage(err, "방을 만들지 못했어요");
+          renderOnline();
+        } finally {
+          p2pConnecting = false;
+        }
+      }
+
+      async function p2pJoinRoom(rawCode) {
+        if (p2pConnecting) return;
+        const code = normalizeRoomCode(rawCode);
+        onFeedback.className = "feedback-msg";
+        if (!code) {
+          onFeedback.textContent = "4자리 숫자 방 코드를 입력해 주세요. (예: 4829)";
+          return;
+        }
+        p2pConnecting = true;
+        try {
+          const inputNick = nickInput.value.trim();
+          const nick = (inputNick || getStoredNick() || "도전자").slice(0, 16);
+          if (inputNick) storeNick(nick);
+          if (!nickInput.value) nickInput.value = nick;
+          onFeedback.className = "feedback-msg ok";
+          onFeedback.textContent = `방 ${code}에 연결하는 중...`;
+
+          teardownP2P();
+          p2pCode = code;
+          p2pRole = "guest";
+          onlineMe = { id: "guest", nickname: nick };
+
+          const PeerCtor = await loadPeerJs();
+          const guestPeer = new PeerCtor(undefined, { config: PEER_CONFIG, debug: 1 });
+          peer = guestPeer;
+          renderOnline();
+
+          await new Promise((resolve, reject) => {
+            let settled = false;
+            guestPeer.on("open", () => { if (!settled) { settled = true; resolve(); } });
+            guestPeer.on("error", (err) => { if (!settled) { settled = true; reject(err); } });
+            setTimeout(() => { if (!settled) { settled = true; reject(new Error("timeout")); } }, 12000);
+          });
+
+          const gconn = guestPeer.connect(PEER_PREFIX + code, { reliable: true });
+          p2pConn = gconn;
+
+          gconn.on("open", () => {
+            try { gconn.send({ type: "join", nickname: nick }); } catch (_) {}
+            onFeedback.className = "feedback-msg ok";
+            onFeedback.textContent = "입장 요청을 보냈어요. 방장의 응답을 기다리는 중...";
+          });
+          gconn.on("data", (msg) => handleHostMessage(msg));
+          gconn.on("close", () => { if (p2pConn === gconn) handleHostDisconnect(); });
+          gconn.on("error", (err) => { console.warn("[p2p] guest conn error", err); });
+
+          guestPeer.on("error", (err) => {
+            console.warn("[p2p] guest peer error", err);
+            if (err && err.type === "peer-unavailable") {
+              onFeedback.className = "feedback-msg";
+              onFeedback.textContent = `방 ${code}을(를) 찾을 수 없어요. 코드를 확인하거나 방장이 방을 열었는지 확인해 주세요.`;
+              teardownP2P();
+              renderOnline();
+            } else if (err && (err.type === "network" || err.type === "server-error" || err.type === "socket-error" || err.type === "socket-closed")) {
+              onFeedback.className = "feedback-msg";
+              onFeedback.textContent = "연결 서버에 접속하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.";
+              teardownP2P();
+              renderOnline();
+            }
+          });
+
+          // 방장의 첫 state 가 오지 않으면 안내 후 정리
+          if (p2pJoinTimer) clearTimeout(p2pJoinTimer);
+          p2pJoinTimer = setTimeout(() => {
+            p2pJoinTimer = null;
+            if (p2pRole === "guest" && p2pConnecting) {
+              p2pConnecting = false;
+              onFeedback.className = "feedback-msg";
+              onFeedback.textContent = "방장의 응답이 없어요. 방 코드를 확인하고 다시 시도해 주세요.";
+              teardownP2P();
+              renderOnline();
+            }
+          }, 10000);
+          // 첫 state(또는 오류/끊김)가 올 때까지 p2pConnecting = true 유지 (위 타이머가 10초 후 정리)
+        } catch (err) {
+          console.error("[p2p] join failed", err);
+          teardownP2P();
+          onFeedback.className = "feedback-msg";
+          onFeedback.textContent = p2pErrorMessage(err, "방에 참가하지 못했어요");
+          renderOnline();
+        }
+      }
+
+      function p2pResignOrLeave() {
+        if (p2pRole === "host") {
+          if (onlineMatch && onlineMatch.status === "playing") {
+            const guestName = onlineMatch.player2 ? onlineMatch.player2.name : "손님";
+            onlineMatch.status = "finished";
+            onlineMatch.winner_id = onlineMatch.player2 ? onlineMatch.player2.id : null;
+            onlineMatch.turn_user_id = null;
+            onlineMatch.turn_deadline = 0;
+            p2pDeadlineAt = 0;
+            onlineMatch.last_note = `방장이 기권했어요. ${guestName} 님 승리!`;
+            onFeedback.className = "feedback-msg ok";
+            onFeedback.textContent = onlineMatch.last_note;
+            broadcastState();
+            renderOnline();
+          } else {
+            teardownP2P();
+            onFeedback.className = "feedback-msg ok";
+            onFeedback.textContent = "방을 닫았어요.";
+            renderOnline();
+          }
+        } else if (p2pRole === "guest") {
+          if (onlineMatch && onlineMatch.status === "playing") {
+            sendToPeer({ type: "resign" });
+            onFeedback.className = "feedback-msg ok";
+            onFeedback.textContent = "기권 요청을 보냈어요...";
+          } else {
+            teardownP2P();
+            onFeedback.className = "feedback-msg ok";
+            onFeedback.textContent = "방에서 나왔어요.";
+            renderOnline();
+          }
+        }
+      }
+
+      async function copyInviteLink() {
+        if (!p2pCode) return;
+        const link = buildInviteLink(p2pCode);
+        let ok = false;
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(link);
+            ok = true;
+          }
+        } catch (_) {}
+        if (!ok) {
+          try {
+            p2pLinkInput.focus();
+            p2pLinkInput.select();
+            ok = document.execCommand("copy");
+          } catch (_) {}
+        }
+        onFeedback.className = ok ? "feedback-msg ok" : "feedback-msg";
+        onFeedback.textContent = ok
+          ? `초대 링크를 복사했어요! (방 코드 ${p2pCode}) 친구에게 보내 보세요.`
+          : "복사가 안 됐어요. 아래 초대 링크를 직접 선택해서 복사해 주세요.";
+        if (!ok) {
+          try { p2pLinkInput.focus(); p2pLinkInput.select(); } catch (_) {}
+        }
+      }
+
+      function p2pTick() {
+        if (onlineTransport !== "p2p") return;
+        const m = onlineMatch;
+        if (!m || m.status !== "playing" || !m.timer_enabled || !p2pDeadlineAt) {
+          onTimerBar.style.width = "100%";
+          onTimerBar.classList.remove("low");
+          return;
+        }
+        const left = p2pDeadlineAt - Date.now();
+        const pct = Math.max(0, Math.min(100, (left / P2P_TURN_MS) * 100));
+        onTimerBar.style.width = pct + "%";
+        onTimerBar.classList.toggle("low", left <= 6000);
+        if (p2pRole === "host" && left <= 0 && m.turn_user_id) {
+          // 시간 초과: 차례인 사람이 패배 (방장이 판정 후 방송)
+          const loserId = m.turn_user_id;
+          const winner = (m.player1 && m.player1.id !== loserId) ? m.player1 : m.player2;
+          m.status = "finished";
+          m.winner_id = winner ? winner.id : null;
+          m.turn_user_id = null;
+          m.turn_deadline = 0;
+          p2pDeadlineAt = 0;
+          m.last_note = winner ? `시간 초과! ${winner.name} 님 승리!` : "시간 초과로 대전이 끝났어요.";
+          onFeedback.className = "feedback-msg ok";
+          onFeedback.textContent = m.last_note;
+          broadcastState();
+          renderOnline();
+        }
+      }
+
+      function startP2pTicker() {
+        if (p2pTicker) return;
+        p2pTicker = setInterval(p2pTick, 250);
+      }
+
+      async function detectBackend() {
+        const probe = async (url) => {
+          try {
+            const res = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
+            if (!res.ok) return null;
+            const ct = (res.headers.get("content-type") || "").toLowerCase();
+            if (!ct.includes("json")) return null;
+            const data = await res.json();
+            return data && typeof data === "object" ? data : null;
+          } catch (_) {
+            return null;
+          }
+        };
+        // 1) /api/online/state  2) 현재 Flask app.py 가 제공하는 /api/state
+        const urls = ["api/online/state", "api/state"];
+        for (let i = 0; i < urls.length; i++) {
+          const data = await probe(urls[i]);
+          if (data) return { url: urls[i], data };
+        }
+        return null;
+      }
+
+      function initOnline() {
+        if (onlineInitPromise) return onlineInitPromise;
+        onlineInitPromise = (async () => {
+          const found = await detectBackend();
+          if (found) {
+            onlineTransport = "backend";
+            if (found.data.me) {
+              onlineMe = found.data.me;
+              if (!nickInput.value && found.data.me.nickname) nickInput.value = found.data.me.nickname;
+            }
+            if (found.data.match) onlineMatch = found.data.match;
+            renderOnline();
+            fetchOnlineState();
+            return;
+          }
+          // 정적 배포: PeerJS WebRTC P2P 방 모드
+          onlineTransport = "p2p";
+          if (!onlineMe.nickname) onlineMe.nickname = nickInput.value.trim() || getStoredNick();
+          startP2pTicker();
+          renderOnline();
+          const params = new URLSearchParams(location.search);
+          const roomParam = normalizeRoomCode(params.get("room"));
+          if (roomParam) {
+            p2pCodeInput.value = roomParam;
+            showOnlineTab();
+            p2pJoinRoom(roomParam);
+          }
+        })();
+        return onlineInitPromise;
+      }
+
       document.getElementById("nickForm").addEventListener("submit", async (e) => {
         e.preventDefault();
-        const nick = nickInput.value.trim();
+        const nick = nickInput.value.trim().slice(0, 16);
         if (!nick) return;
+        storeNick(nick);
+        if (onlineTransport !== "backend") {
+          onlineMe.nickname = nick;
+          if (p2pRole === "host" && onlineMatch && (onlineMatch.status === "waiting" || onlineMatch.status === "playing")) {
+            onlineMatch.player1.name = nick;
+            broadcastState();
+          } else if (p2pRole === "guest" && p2pConn && p2pConn.open) {
+            sendToPeer({ type: "setNick", nickname: nick });
+          }
+          onFeedback.className = "feedback-msg ok";
+          onFeedback.textContent = `닉네임이 '${nick}'으로 저장되었어요.`;
+          renderOnline();
+          return;
+        }
         const res = await fetch("api/profile", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1706,6 +2565,11 @@
       });
 
       onCreateBtn.addEventListener("click", async () => {
+        if (onlineTransport === "detecting") await initOnline();
+        if (onlineTransport === "p2p") {
+          await p2pCreateRoom();
+          return;
+        }
         const res = await fetch("api/room/create", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1720,6 +2584,7 @@
       });
 
       onJoinBtn.addEventListener("click", async () => {
+        if (onlineTransport !== "backend") return;
         const res = await fetch("api/room/join", { method: "POST" });
         const data = await res.json();
         if (data.ok) {
@@ -1733,6 +2598,10 @@
       });
 
       onResignBtn.addEventListener("click", async () => {
+        if (onlineTransport !== "backend") {
+          p2pResignOrLeave();
+          return;
+        }
         const res = await fetch("api/resign", { method: "POST" });
         const data = await res.json();
         if (data.ok) {
@@ -1741,10 +2610,88 @@
         }
       });
 
+      onRematchBtn.addEventListener("click", () => {
+        if (onlineTransport !== "p2p") return;
+        if (p2pRole === "host") {
+          hostStartRematch();
+        } else if (p2pRole === "guest" && p2pConn && p2pConn.open) {
+          sendToPeer({ type: "rematch" });
+          onFeedback.className = "feedback-msg ok";
+          onFeedback.textContent = "다시하기 요청을 보냈어요...";
+        }
+      });
+
+      onTimerToggleBtn.addEventListener("click", () => {
+        if (onlineTransport !== "p2p" || p2pRole === "guest") return;
+        onlineTimerEnabled = !onlineTimerEnabled;
+        if (onlineMatch) {
+          onlineMatch.timer_enabled = onlineTimerEnabled;
+          if (onlineMatch.status === "playing") {
+            resetTurnDeadline();
+            broadcastState();
+          }
+        }
+        renderOnline();
+      });
+
+      p2pCodeInput.addEventListener("input", () => {
+        p2pCodeInput.value = p2pCodeInput.value.replace(/[^0-9]/g, "").slice(0, 4);
+      });
+
+      p2pJoinForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        if (onlineTransport !== "p2p") return;
+        p2pJoinRoom(p2pCodeInput.value);
+      });
+
+      p2pCopyBtn.addEventListener("click", () => { copyInviteLink(); });
+
       document.getElementById("onForm").addEventListener("submit", async (e) => {
         e.preventDefault();
         const word = onInput.value.trim();
         onFeedback.className = "feedback-msg";
+        if (!word) return;
+
+        if (onlineTransport !== "backend") {
+          if (!onlineMatch || onlineMatch.status !== "playing") return;
+          if (onlineMatch.turn_user_id !== onlineMe.id) {
+            onFeedback.textContent = "아직 상대방 차례예요!";
+            return;
+          }
+          if (p2pRole === "host") {
+            const result = hostApplyMove("host", word);
+            if (result.ok) {
+              onInput.value = "";
+              onFeedback.textContent = "";
+              renderOnline();
+            } else {
+              onFeedback.textContent = result.error;
+            }
+          } else if (p2pRole === "guest") {
+            if (p2pPendingWord) return;
+            if (DICT_SET.size > 0 && !DICT_SET.has(word)) {
+              onFeedback.textContent = `'${word}'는 사전에 없는 단어예요.`;
+              return;
+            }
+            p2pPendingWord = word;
+            onFeedback.className = "feedback-msg ok";
+            onFeedback.textContent = "판정 중...";
+            if (!sendToPeer({ type: "move", word })) {
+              p2pPendingWord = null;
+              onFeedback.className = "feedback-msg";
+              onFeedback.textContent = "방장과 연결되어 있지 않아요.";
+            }
+            setTimeout(() => {
+              if (p2pPendingWord === word) {
+                p2pPendingWord = null;
+                onFeedback.textContent = "";
+              }
+            }, 4000);
+          }
+          return;
+        }
+
+        // Flask 백엔드 모드
         if (DICT_SET.size > 0 && !DICT_SET.has(word)) {
           onFeedback.textContent = `'${word}'는 사전에 없는 단어예요.`;
           return;
@@ -1766,19 +2713,19 @@
       });
 
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && currentMode === "online") {
+        if (document.visibilityState === "visible" && currentMode === "online" && onlineTransport === "backend") {
           fetchOnlineState();
         }
       });
 
       setInterval(() => {
-        if (currentMode === "online" && document.visibilityState === "visible") {
+        if (currentMode === "online" && document.visibilityState === "visible" && onlineTransport === "backend") {
           fetchOnlineState();
         }
       }, 2500);
 
       renderOnline();
-      fetchOnlineState();
+      initOnline();
 
       // ---- Dictionary Practice Logic ----
       const dictInput = document.getElementById("dictInput");
