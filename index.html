@@ -939,9 +939,21 @@
           if (nodes++ > MAX_NODES || performance.now() > deadline) {
             return { pn: 1, dn: 1, timeout: true };
           }
-          if (depth >= 12) {
+          // Instant static proofs from ikki.app precomputed tables!
+          const alt = getDueum(ch);
+          const mw1 = IKKI_MUST_ATTACK[ch];
+          const mw2 = alt ? IKKI_MUST_ATTACK[alt] : null;
+          if ((mw1 && !usedSet.has(mw1)) || (mw2 && !usedSet.has(mw2))) {
+            return { pn: 0, dn: INF };
+          }
+          if ((IKKI_DEFENSE[ch] && IKKI_DEFENSE[ch].length > 0) || (alt && IKKI_DEFENSE[alt] && IKKI_DEFENSE[alt].length > 0)) {
+            if (!IKKI_ATTACK[ch] && !(alt && IKKI_ATTACK[alt])) {
+              return { pn: INF, dn: 0 };
+            }
+          }
+          if (depth >= 14) {
             const d = getAttackDepth(ch);
-            if (d <= 2) return { pn: 0, dn: INF };
+            if (d <= 4) return { pn: 0, dn: INF };
             return { pn: 1, dn: 1 };
           }
 
