@@ -1796,7 +1796,7 @@
         for (const [depth, ws] of infos) {
           for (const w of ws) {
             const prev = WORD_RANK.get(w);
-            if (!prev || depth < (prev.sub || 99)) {
+            if (!prev || depth < (prev.sub ?? 99)) {
               WORD_RANK.set(w, {
                 tier: depth === 1 ? 0 : 2,
                 badge: depth === 1 ? "한방" : `공격 ${depth}수`,
@@ -1826,7 +1826,7 @@
         for (const [depth, ws] of IKKI_DEFENSE[ch] || []) {
           for (const w of ws) {
             if (!WORD_RANK.has(w)) {
-              WORD_RANK.set(w, { tier: 6, badge: `방어 ${depth}수`, cls: "badge-def", sub: -depth });
+              WORD_RANK.set(w, { tier: 6, badge: `방어 ${depth}수`, cls: "badge-def", sub: depth });
             }
           }
         }
