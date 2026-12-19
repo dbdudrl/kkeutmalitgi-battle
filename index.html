@@ -1675,6 +1675,7 @@
       let p2pConnecting = false;
       let p2pPendingWord = null;   // 손님이 보낸 단어의 판정 대기
       let p2pJoinTimer = null;
+      let p2pConnError = null;
       let peerJsPromise = null;
 
       const nickInput = document.getElementById("nickInput");
@@ -1925,7 +1926,7 @@
         if (t === "network" || t === "server-error" || t === "socket-error" || t === "socket-closed") {
           return "연결 서버에 접속하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.";
         }
-        if (t === "webrtc") return "상대와의 직접 연결(WebRTC)에 실패했어요. 다른 네트워크에서 다시 시도해 주세요.";
+        if (t === "webrtc" || t === "negotiation-failed") return "상대와의 직접 연결(WebRTC)에 실패했어요. 다른 네트워크에서 다시 시도해 주세요.";
         if (err && err.message === "timeout") return "응답이 없어요. 잠시 후 다시 시도해 주세요.";
         return fallback + (err && err.message ? ` (${err.message})` : "");
       }
@@ -2151,7 +2152,10 @@
           onlineMatch = null;
         }
         onFeedback.className = "feedback-msg";
-        onFeedback.textContent = "방장과의 연결이 끊어졌어요.";
+        onFeedback.textContent = p2pConnError
+          ? "상대와의 직접 연결(WebRTC)에 실패했어요. 네트워크를 바꿔 다시 시도해 주세요."
+          : "방장과의 연결이 끊어졌어요.";
+        p2pConnError = null;
         renderOnline();
       }
 
@@ -2201,7 +2205,13 @@
           p2pConn = c;
           c.on("data", (msg) => handleGuestMessage(msg));
           c.on("close", () => { if (p2pConn === c) handleGuestDisconnect(); });
-          c.on("error", (err) => { console.warn("[p2p] conn error", err); });
+          c.on("error", (err) => {
+            console.warn("[p2p] conn error", err);
+            if (err && (err.type === "negotiation-failed" || err.type === "webrtc")) {
+              onFeedback.className = "feedback-msg";
+              onFeedback.textContent = "상대와의 직접 연결(WebRTC)에 실패했어요. 네트워크를 바꿔 다시 시도해 주세요.";
+            }
+          });
         });
         peer.on("disconnected", () => {
           // 시그널링 서버 연결이 끊기면 재연결 시도 (이미 맺어진 대전은 유지)
@@ -2231,6 +2241,7 @@
           onFeedback.textContent = "방을 만드는 중...";
 
           teardownP2P(true);
+          p2pConnecting = true; // teardownP2P가 초기화하므로 다시 설정
           const PeerCtor = await loadPeerJs();
 
           const rule = selectedOnRule || "guel";
@@ -2319,6 +2330,7 @@
           onFeedback.textContent = `방 ${code}에 연결하는 중...`;
 
           teardownP2P();
+          p2pConnecting = true; // teardownP2P가 초기화하므로 다시 설정 (첫 state/오류/타임아웃까지 유지)
           p2pCode = code;
           p2pRole = "guest";
           onlineMe = { id: "guest", nickname: nick };
@@ -2345,7 +2357,14 @@
           });
           gconn.on("data", (msg) => handleHostMessage(msg));
           gconn.on("close", () => { if (p2pConn === gconn) handleHostDisconnect(); });
-          gconn.on("error", (err) => { console.warn("[p2p] guest conn error", err); });
+          gconn.on("error", (err) => {
+            console.warn("[p2p] guest conn error", err);
+            if (err && (err.type === "negotiation-failed" || err.type === "webrtc")) {
+              p2pConnError = err.type;
+              onFeedback.className = "feedback-msg";
+              onFeedback.textContent = "상대와의 직접 연결(WebRTC)에 실패했어요. 네트워크를 바꿔 다시 시도해 주세요.";
+            }
+          });
 
           guestPeer.on("error", (err) => {
             console.warn("[p2p] guest peer error", err);
