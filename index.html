@@ -903,7 +903,7 @@
         }
 
         // hard: Unbeatable-tier Engine AI
-        // 1) Immediate IKKI_ATTACK (sorted by depth ascending: depth 1 = 한방!)
+        // 1) Immediate IKKI_ATTACK (ANY depth: 1, 2, 3, 4... smallest depth first!)
         if (aiRule === "guel" || aiRule === "norule") {
           const target = prevWord[prevWord.length - 1];
           const alt = getDueum(target);
@@ -922,14 +922,23 @@
               }
             }
           }
-          if (bestAttack && bestAttack.depth <= 2) {
+          if (bestAttack) {
             const pick = bestAttack.words[Math.floor(Math.random() * bestAttack.words.length)];
-            const label = bestAttack.depth === 1 ? "이끼 엔진 한방! (깊이 1)" : "이끼 엔진 2수 필승 공격!";
+            const label = bestAttack.depth === 1 ? "이끼 엔진 한방! (깊이 1)" : `이끼 엔진 필승 공격 (깊이 ${bestAttack.depth})`;
             return { word: pick, note: label };
+          }
+
+          // 2) IKKI_ROUTE (주요 루트 단어)
+          for (let ci = 0; ci < charsToTry.length; ci++) {
+            const rWords = (IKKI_ROUTE[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
+            if (rWords.length > 0) {
+              const pick = rWords[Math.floor(Math.random() * rWords.length)];
+              return { word: pick, note: "이끼 엔진 주요 루트 단어" };
+            }
           }
         }
 
-        // 2) Group ALL candidates by destination syllable (evaluates 100% of candidates in <5ms)
+        // 3) Group ALL candidates by destination syllable & score by danger + squeeze
         const byDest = Object.create(null);
         for (let i = 0; i < cands.length; i++) {
           const w = cands[i];
@@ -954,52 +963,15 @@
             continue;
           }
 
-          // Check if opponent can hit us with a 1-shot killer (역한방!)
-          let oppHasKiller = false;
-          let oppHasDepth2 = false;
-          let allOppLeadToAiAttack = true;
-          const oppDestSeen = new Set();
+          const d = (aiRule === "guel" || aiRule === "norule") ? getAttackDepth(dest) : 99;
+          let score = 50000 - oppCands.length * 10;
+          if (d === 1) score -= 80000;
+          else if (d === 2) score -= 20000;
+          else if (d <= 4) score -= 5000;
 
-          for (let oi = 0; oi < oppCands.length; oi++) {
-            const ow = oppCands[oi];
-            const odest = aiRule === "front" ? ow[0] : ow[ow.length - 1];
-            if (oppDestSeen.has(odest)) continue;
-            oppDestSeen.add(odest);
-
-            const u2 = new Set(u1);
-            u2.add(ow);
-            const aiReplies = findCandidates(ow, u2);
-            if (aiReplies.length === 0) {
-              oppHasKiller = true;
-              break;
-            }
-            if ((aiRule === "guel" || aiRule === "norule") && getAttackDepth(odest) > 2) {
-              allOppLeadToAiAttack = false;
-            }
-          }
-
-          if (!oppHasKiller && (aiRule === "guel" || aiRule === "norule")) {
-            const d = getAttackDepth(dest);
-            if (d === 1) oppHasKiller = true;
-            else if (d === 2) oppHasDepth2 = true;
-          }
-
-          let score = 0;
-          let tag = "";
-          if (oppHasKiller) {
-            score = -100000 - oppCands.length;
-            tag = "역한방 회피";
-          } else if (allOppLeadToAiAttack && (aiRule === "guel" || aiRule === "norule")) {
-            score = 500000 - oppCands.length;
-            tag = `필승 포위 루트! (상대 ${oppCands.length}개)`;
-          } else if (oppHasDepth2) {
-            score = -10000 - oppCands.length;
-            tag = `주의 루트 (상대 ${oppCands.length}개)`;
-          } else {
-            score = 50000 - oppCands.length * 5;
-            tag = `안전 압박 루트 (상대 ${oppCands.length}개)`;
-          }
-
+          const tag = d === 1
+            ? `위험 회피 (상대 ${oppCands.length}개)`
+            : `엔진 압박 루트 (상대 ${oppCands.length}개)`;
           evaluated.push({ dest, words: groupWords, score, tag });
         }
 
