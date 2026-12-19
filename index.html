@@ -639,9 +639,11 @@
         const jung = Math.floor((idx % (21 * 28)) / 28);
         const jong = idx % 28;
         const isY = (jung === 2 || jung === 3 || jung === 6 || jung === 7 || jung === 12 || jung === 17 || jung === 20);
+        const isLtoN = (jung === 0 || jung === 1 || jung === 8 || jung === 11 || jung === 13 || jung === 18);
         if (cho === 5) { // ㄹ
-          const newCho = isY ? 11 : 2;
-          return String.fromCharCode(0xAC00 + (newCho * 21 + jung) * 28 + jong);
+          if (isY) return String.fromCharCode(0xAC00 + (11 * 21 + jung) * 28 + jong);
+          if (isLtoN) return String.fromCharCode(0xAC00 + (2 * 21 + jung) * 28 + jong);
+          return null;
         }
         if (cho === 2 && (jung === 2 || jung === 6 || jung === 7 || jung === 12 || jung === 17 || jung === 20)) { // ㄴ
           return String.fromCharCode(0xAC00 + (11 * 21 + jung) * 28 + jong);
