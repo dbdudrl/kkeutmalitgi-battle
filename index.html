@@ -882,6 +882,200 @@
         return d;
       }
 
+      // Build syllable-to-destination edge table for fast df-pn search
+      const DEST_EDGES = Object.create(null);
+      for (const ch in BY_FIRST) {
+        const list = BY_FIRST[ch];
+        const byD = Object.create(null);
+        for (let i = 0; i < list.length; i++) {
+          const w = list[i];
+          const d = w[w.length - 1];
+          if (!byD[d]) byD[d] = [];
+          byD[d].push(w);
+        }
+        DEST_EDGES[ch] = Object.keys(byD).map((d) => ({ dest: d, words: byD[d] }));
+      }
+
+      function getAvailableEdges(ch, usedSet) {
+        const alt = getDueum(ch);
+        const raw1 = DEST_EDGES[ch] || [];
+        const raw2 = alt ? (DEST_EDGES[alt] || []) : [];
+        const merged = Object.create(null);
+        const addFrom = (arr) => {
+          for (let i = 0; i < arr.length; i++) {
+            const e = arr[i];
+            let firstAvail = null;
+            for (let j = 0; j < e.words.length; j++) {
+              if (!usedSet.has(e.words[j])) {
+                firstAvail = e.words[j];
+                break;
+              }
+            }
+            if (firstAvail && !merged[e.dest]) {
+              merged[e.dest] = { dest: e.dest, word: firstAvail, count: e.words.length };
+            }
+          }
+        };
+        addFrom(raw1);
+        addFrom(raw2);
+        const res = Object.values(merged);
+        res.sort((a, b) => {
+          const da = getAttackDepth(a.dest);
+          const db = getAttackDepth(b.dest);
+          if (da !== db) return db - da;
+          return a.count - b.count;
+        });
+        return res;
+      }
+
+      // Real-time df-pn (Proof-Number Search) for route & hard battles
+      function runDfPn(startChar, usedSet, budgetMs = 700) {
+        const INF = 1e9;
+        const deadline = performance.now() + budgetMs;
+        let nodes = 0;
+        const MAX_NODES = 60000;
+
+        function solve(ch, thPn, thDn, depth) {
+          if (nodes++ > MAX_NODES || performance.now() > deadline) {
+            return { pn: 1, dn: 1, timeout: true };
+          }
+          if (depth >= 12) {
+            const d = getAttackDepth(ch);
+            if (d <= 2) return { pn: 0, dn: INF };
+            return { pn: 1, dn: 1 };
+          }
+
+          const edges = getAvailableEdges(ch, usedSet);
+          if (edges.length === 0) {
+            return { pn: INF, dn: 0 };
+          }
+
+          for (let i = 0; i < edges.length; i++) {
+            usedSet.add(edges[i].word);
+            const oppEdges = getAvailableEdges(edges[i].dest, usedSet);
+            usedSet.delete(edges[i].word);
+            if (oppEdges.length === 0) {
+              return { pn: 0, dn: INF, bestEdge: edges[i] };
+            }
+          }
+
+          const children = edges.slice(0, 16).map((e) => ({
+            edge: e,
+            pn: 1,
+            dn: 1
+          }));
+
+          let myPn = 1;
+          let myDn = children.length;
+
+          while (myPn < thPn && myDn < thDn && nodes <= MAX_NODES && performance.now() <= deadline) {
+            let bestIdx = 0;
+            let bestDn = children[0].dn;
+            let secondDn = INF;
+            for (let i = 1; i < children.length; i++) {
+              const cdn = children[i].dn;
+              if (cdn < bestDn) {
+                secondDn = bestDn;
+                bestDn = cdn;
+                bestIdx = i;
+              } else if (cdn < secondDn) {
+                secondDn = cdn;
+              }
+            }
+
+            const best = children[bestIdx];
+            const childThPn = Math.min(INF, thDn - (myDn - best.pn));
+            const childThDn = Math.min(thPn, secondDn + 1);
+
+            usedSet.add(best.edge.word);
+            const res = solve(best.edge.dest, childThPn, childThDn, depth + 1);
+            usedSet.delete(best.edge.word);
+
+            best.pn = res.pn;
+            best.dn = res.dn;
+
+            myPn = INF;
+            myDn = 0;
+            for (let i = 0; i < children.length; i++) {
+              if (children[i].dn < myPn) myPn = children[i].dn;
+              myDn += children[i].pn;
+              if (myDn > INF) myDn = INF;
+            }
+            if (res.timeout) break;
+          }
+
+          return { pn: myPn, dn: myDn, children };
+        }
+
+        const rootSet = new Set(usedSet);
+        const rootEdges = getAvailableEdges(startChar, rootSet);
+        if (rootEdges.length === 0) return null;
+
+        const rootChildren = rootEdges.slice(0, 24).map((e) => ({
+          edge: e,
+          pn: 1,
+          dn: 1
+        }));
+
+        let rootPn = 1;
+        let rootDn = rootChildren.length;
+        while (rootPn < INF && rootDn < INF && nodes <= MAX_NODES && performance.now() <= deadline) {
+          let bestIdx = 0;
+          let bestDn = rootChildren[0].dn;
+          let secondDn = INF;
+          for (let i = 1; i < rootChildren.length; i++) {
+            const cdn = rootChildren[i].dn;
+            if (cdn < bestDn) {
+              secondDn = bestDn;
+              bestDn = cdn;
+              bestIdx = i;
+            } else if (cdn < secondDn) {
+              secondDn = cdn;
+            }
+          }
+          const best = rootChildren[bestIdx];
+          const childThPn = Math.min(INF, INF - (rootDn - best.pn));
+          const childThDn = Math.min(INF, secondDn + 1);
+
+          rootSet.add(best.edge.word);
+          const res = solve(best.edge.dest, childThPn, childThDn, 1);
+          rootSet.delete(best.edge.word);
+
+          best.pn = res.pn;
+          best.dn = res.dn;
+
+          rootPn = INF;
+          rootDn = 0;
+          for (let i = 0; i < rootChildren.length; i++) {
+            if (rootChildren[i].dn < rootPn) rootPn = rootChildren[i].dn;
+            rootDn += rootChildren[i].pn;
+            if (rootDn > INF) rootDn = INF;
+          }
+          if (res.timeout) break;
+        }
+
+        const wins = rootChildren.filter((c) => c.dn === 0);
+        if (wins.length > 0) {
+          return { word: wins[0].edge.word, note: `df-pn 필승 증명! (${nodes}국면 탐색)` };
+        }
+
+        const nonLosses = rootChildren.filter((c) => c.pn > 0);
+        if (nonLosses.length > 0) {
+          nonLosses.sort((a, b) => {
+            const ra = a.dn / (a.pn + a.dn);
+            const rb = b.dn / (b.pn + b.dn);
+            return ra - rb;
+          });
+          const best = nonLosses[0];
+          return {
+            word: best.edge.word,
+            note: `df-pn 최선 수 (${nodes}국면 · pn ${best.pn} / dn ${best.dn})`
+          };
+        }
+
+        return null;
+      }
+
       function pickAiWord(prevWord, usedSet) {
         const cands = findCandidates(prevWord, usedSet);
         if (cands.length === 0) return null;
@@ -941,7 +1135,13 @@
             return { word: pick, note: label };
           }
 
-          // 3) IKKI_DEFENSE (방어 단어, highest depth = longest survival first!)
+          // 3) Real-time df-pn search on route / unknown positions!
+          const dfpnPick = runDfPn(target, usedSet, 700);
+          if (dfpnPick) {
+            return dfpnPick;
+          }
+
+          // 4) IKKI_DEFENSE (방어 단어, highest depth = longest survival first!)
           let bestDef = null;
           for (let ci = 0; ci < charsToTry.length; ci++) {
             const infos = IKKI_DEFENSE[charsToTry[ci]] || [];
@@ -961,7 +1161,7 @@
             return { word: pick, note: `이끼 엔진 최장 방어 (깊이 ${bestDef.depth})` };
           }
 
-          // 4) IKKI_ROUTE (주요 루트 단어)
+          // 5) IKKI_ROUTE / IKKI_RARE_ROUTE / IKKI_LOOP fallback
           for (let ci = 0; ci < charsToTry.length; ci++) {
             const rWords = (IKKI_ROUTE[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
             if (rWords.length > 0) {
@@ -969,8 +1169,6 @@
               return { word: pick, note: "이끼 엔진 주요 루트 단어" };
             }
           }
-
-          // 5) IKKI_RARE_ROUTE (희귀 루트 단어)
           for (let ci = 0; ci < charsToTry.length; ci++) {
             const rrWords = (IKKI_RARE_ROUTE[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
             if (rrWords.length > 0) {
@@ -978,8 +1176,6 @@
               return { word: pick, note: "이끼 엔진 희귀 루트 단어" };
             }
           }
-
-          // 6) IKKI_LOOP (돌림 단어)
           for (let ci = 0; ci < charsToTry.length; ci++) {
             const lWords = (IKKI_LOOP[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
             if (lWords.length > 0) {
