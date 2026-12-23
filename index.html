@@ -3462,6 +3462,7 @@
 
       document.getElementById("dictForm").addEventListener("submit", (e) => {
         e.preventDefault();
+        dictInput.blur();
         renderDictSearch();
       });
       document.querySelectorAll("#dictFilterRow .chip").forEach((btn) => {
