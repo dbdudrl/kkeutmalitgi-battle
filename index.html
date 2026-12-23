@@ -29,6 +29,16 @@
       --accent-soft: #CCFBF1;
       --tile-shadow: 0 3px 0 #D4CBB8;
       --radius: 16px;
+      --cat-atk: #2563eb;
+      --cat-atk-soft: #dbeafe;
+      --cat-route: #15803d;
+      --cat-route-soft: #dcfce7;
+      --cat-yield: #dc2626;
+      --cat-yield-soft: #fee2e2;
+      --cat-def: #c2410c;
+      --cat-def-soft: #ffedd5;
+      --cat-norm: #64748b;
+      --cat-norm-soft: #e2e8f0;
     }
 
     @media (prefers-color-scheme: dark) {
@@ -46,6 +56,16 @@
         --accent: #2DD4BF;
         --accent-soft: #134E4A;
         --tile-shadow: 0 3px 0 #0A0B0F;
+        --cat-atk: #93c5fd;
+        --cat-atk-soft: #1E3A5F;
+        --cat-route: #86efac;
+        --cat-route-soft: #14532d;
+        --cat-yield: #fca5a5;
+        --cat-yield-soft: #4C1D24;
+        --cat-def: #fdba74;
+        --cat-def-soft: #4a2508;
+        --cat-norm: #cbd5e1;
+        --cat-norm-soft: #323746;
       }
     }
 
@@ -514,12 +534,87 @@
       flex-direction: column;
       gap: 10px;
     }
+    #dictFilterRow {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    #dictFilterRow .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+      flex: 0 0 auto;
+    }
+    .dot-atk { background: #2563eb; }
+    .dot-route { background: #16a34a; }
+    .dot-yield { background: #dc2626; }
+    .dot-def { background: #ea580c; }
+    .dot-norm { background: #94a3b8; }
     .dict-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 10px;
       max-height: 55vh;
       overflow-y: auto;
+    }
+    .dict-section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      flex: 0 0 auto;
+    }
+    .dict-sec-head {
+      width: 100%;
+      min-height: 46px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      background: transparent;
+      border: 0;
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 800;
+      text-align: left;
+      cursor: pointer;
+    }
+    .dict-sec-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .dict-sec-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      white-space: nowrap;
+      flex: 0 0 auto;
+    }
+    .dict-sec-chev {
+      display: inline-block;
+      font-size: 11px;
+      transition: transform 0.15s ease;
+    }
+    .dict-section.collapsed .dict-sec-chev { transform: rotate(-90deg); }
+    .dict-section.collapsed .dict-sec-body { display: none; }
+    .dict-sec-body {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 0 8px 8px;
     }
     .dict-item {
       background: var(--surface-muted);
@@ -540,22 +635,57 @@
     .dict-word {
       font-weight: 800;
       font-size: 16px;
+      min-width: 0;
     }
+    .dict-edge {
+      font-size: 12px;
+      font-weight: 700;
+      margin-right: 8px;
+      white-space: nowrap;
+    }
+    .edge-start { color: var(--p1); }
+    .edge-atk { color: var(--cat-atk); }
+    .edge-route { color: var(--cat-route); }
+    .edge-yield { color: var(--cat-yield); }
+    .edge-def { color: var(--cat-def); }
+    .edge-norm { color: var(--cat-norm); }
+    .dict-word-text { font-weight: 800; }
     .dict-badges {
       display: flex;
       gap: 6px;
       align-items: center;
       flex-wrap: wrap;
+      justify-content: flex-end;
     }
-    .badge-kill { background: #ef4444; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
-    .badge-atk { background: #f97316; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
-    .badge-route { background: #8b5cf6; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
-    .badge-def { background: #3b82f6; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
-    .badge-norm { background: var(--surface); color: var(--muted); border: 1px solid var(--border); font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; }
+    .dict-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .dict-badge-atk { background: var(--cat-atk-soft); color: var(--cat-atk); }
+    .dict-badge-route { background: var(--cat-route-soft); color: var(--cat-route); }
+    .dict-badge-yield { background: var(--cat-yield-soft); color: var(--cat-yield); }
+    .dict-badge-def { background: var(--cat-def-soft); color: var(--cat-def); }
+    .dict-badge-norm { background: var(--cat-norm-soft); color: var(--cat-norm); }
+    .dict-badge-follow { background: var(--surface); color: var(--muted); border: 1px solid var(--border); }
+    .dict-more {
+      width: 100%;
+      min-height: 40px;
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      background: transparent;
+      color: var(--ink-sub);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
     .dict-def-box {
       font-size: 13px;
       line-height: 1.5;
-      color: var(--text);
+      color: var(--ink);
       border-top: 1px dashed var(--border);
       padding-top: 6px;
     }
@@ -749,17 +879,18 @@
     <section id="dictSection" class="hidden" style="display:flex; flex-direction:column; gap:12px; flex:1;">
       <div class="dict-card">
         <div style="font-size:13px; color:var(--muted); line-height:1.4;">
-          게임 중이 아닐 때만 열 수 있어요. 한방·공격 → 루트·돌림 → 방어 → 일반 단어 순으로 보여주고, 단어를 누르면 뜻도 바로 볼 수 있어요.
+          게임 중이 아닐 때만 열 수 있어요. 검색 결과를 공격(승리) → 루트(공뤂) → 양보(패배) → 패배(방어) → 일반 단어 순으로 묶어 보여주고, 단어를 누르면 뜻도 바로 볼 수 있어요.
         </div>
         <form id="dictForm" style="display:flex; gap:8px;">
           <input id="dictInput" class="word-input" type="text" placeholder="음절이나 단어 검색 (예: 창, 준, 견)" autocomplete="off" />
           <button class="btn btn-primary" type="submit">검색</button>
         </form>
         <div class="chip-row" id="dictFilterRow">
-          <button class="chip active" data-df="all" type="button">전체 (공격우선)</button>
-          <button class="chip" data-df="atk" type="button">한방·공격</button>
-          <button class="chip" data-df="route" type="button">루트·돌림</button>
-          <button class="chip" data-df="def" type="button">방어</button>
+          <button class="chip active" data-df="all" type="button">전체</button>
+          <button class="chip" data-df="atk" type="button"><span class="dot dot-atk"></span>공격</button>
+          <button class="chip" data-df="route" type="button"><span class="dot dot-route"></span>루트(공뤂)</button>
+          <button class="chip" data-df="yield" type="button"><span class="dot dot-yield"></span>양보</button>
+          <button class="chip" data-df="def" type="button"><span class="dot dot-def"></span>패배(방어)</button>
         </div>
         <div id="dictMeta" style="font-size:12px; color:var(--muted);"></div>
       </div>
@@ -3006,131 +3137,328 @@
       const dictMeta = document.getElementById("dictMeta");
       let dictFilter = "all";
 
-      const WORD_RANK = new Map();
-      for (const ch in IKKI_MUST_ATTACK) {
-        const w = IKKI_MUST_ATTACK[ch];
-        if (w) WORD_RANK.set(w, { tier: 1, badge: "필수공격", cls: "badge-kill", sub: 0 });
-      }
+      // ---- 단어 분류(공격·루트(공뤂)·양보·패배(방어)·일반) 데이터 ----
+      const WORD_ATK_DEPTH = new Map();   // 공격 단어 → 최소 승리 수
+      const SYL_ATK_DEPTH = new Map();    // 음절 → (그 음절로 시작하는 쪽의) 최소 승리 수
       for (const ch in IKKI_ATTACK) {
         const infos = IKKI_ATTACK[ch] || [];
-        for (const [depth, ws] of infos) {
-          for (const w of ws) {
-            const prev = WORD_RANK.get(w);
-            if (!prev || depth < (prev.sub ?? 99)) {
-              WORD_RANK.set(w, {
-                tier: depth === 1 ? 0 : 2,
-                badge: depth === 1 ? "한방" : `공격 ${depth}수`,
-                cls: depth === 1 ? "badge-kill" : "badge-atk",
-                sub: depth
-              });
-            }
+        for (let i = 0; i < infos.length; i++) {
+          const depth = infos[i][0];
+          const ws = infos[i][1] || [];
+          const ps = SYL_ATK_DEPTH.get(ch);
+          if (ps === undefined || depth < ps) SYL_ATK_DEPTH.set(ch, depth);
+          for (let j = 0; j < ws.length; j++) {
+            const w = ws[j];
+            const pw = WORD_ATK_DEPTH.get(w);
+            if (pw === undefined || depth < pw) WORD_ATK_DEPTH.set(w, depth);
           }
         }
       }
+      const MUST_WORD = new Map();        // 필수 공격 단어 → 음절
+      for (const ch in IKKI_MUST_ATTACK) {
+        const w = IKKI_MUST_ATTACK[ch];
+        if (w) MUST_WORD.set(w, ch);
+      }
+      const ROUTE_WORDS = new Set();
+      const RARE_ROUTE_WORDS = new Set();
+      const LOOP_WORDS = new Set();
       for (const ch in IKKI_ROUTE) {
-        for (const w of IKKI_ROUTE[ch] || []) {
-          if (!WORD_RANK.has(w)) WORD_RANK.set(w, { tier: 3, badge: "주요루트", cls: "badge-route", sub: 0 });
-        }
+        const ws = IKKI_ROUTE[ch] || [];
+        for (let i = 0; i < ws.length; i++) ROUTE_WORDS.add(ws[i]);
       }
       for (const ch in IKKI_RARE_ROUTE) {
-        for (const w of IKKI_RARE_ROUTE[ch] || []) {
-          if (!WORD_RANK.has(w)) WORD_RANK.set(w, { tier: 4, badge: "희귀루트", cls: "badge-route", sub: 0 });
-        }
+        const ws = IKKI_RARE_ROUTE[ch] || [];
+        for (let i = 0; i < ws.length; i++) RARE_ROUTE_WORDS.add(ws[i]);
       }
       for (const ch in IKKI_LOOP) {
-        for (const w of IKKI_LOOP[ch] || []) {
-          if (!WORD_RANK.has(w)) WORD_RANK.set(w, { tier: 5, badge: "돌림", cls: "badge-route", sub: 0 });
-        }
+        const ws = IKKI_LOOP[ch] || [];
+        for (let i = 0; i < ws.length; i++) LOOP_WORDS.add(ws[i]);
       }
+      const ROUTE_SYLS = new Set(Object.keys(IKKI_ROUTE));
+      const RARE_ROUTE_SYLS = new Set(Object.keys(IKKI_RARE_ROUTE));
+      const LOOP_SYLS = new Set(Object.keys(IKKI_LOOP));
+      const WORD_DEF_DEPTH = new Map();   // 패배(방어) 단어 → 최대 버티는 수
       for (const ch in IKKI_DEFENSE) {
-        for (const [depth, ws] of IKKI_DEFENSE[ch] || []) {
-          for (const w of ws) {
-            if (!WORD_RANK.has(w)) {
-              WORD_RANK.set(w, { tier: 6, badge: `방어 ${depth}수`, cls: "badge-def", sub: depth });
-            }
+        const infos = IKKI_DEFENSE[ch] || [];
+        for (let i = 0; i < infos.length; i++) {
+          const depth = infos[i][0];
+          const ws = infos[i][1] || [];
+          for (let j = 0; j < ws.length; j++) {
+            const w = ws[j];
+            const pw = WORD_DEF_DEPTH.get(w);
+            if (pw === undefined || depth > pw) WORD_DEF_DEPTH.set(w, depth);
           }
         }
+      }
+      const LOSING_SYLS = new Set(Object.keys(IKKI_DEFENSE));
+
+      const CAT_ORDER = { atk: 0, route: 1, yield: 2, def: 3, norm: 4 };
+      const CAT_META = {
+        atk: { label: "공격", dot: "dot-atk", badge: "dict-badge-atk", edge: "edge-atk" },
+        route: { label: "루트", dot: "dot-route", badge: "dict-badge-route", edge: "edge-route" },
+        yield: { label: "양보", dot: "dot-yield", badge: "dict-badge-yield", edge: "edge-yield" },
+        def: { label: "패배", dot: "dot-def", badge: "dict-badge-def", edge: "edge-def" },
+        norm: { label: "일반", dot: "dot-norm", badge: "dict-badge-norm", edge: "edge-norm" }
+      };
+
+      function oppCountFor(ch) {
+        let n = BY_FIRST[ch] ? BY_FIRST[ch].length : 0;
+        const alt = getDueum(ch);
+        if (alt && alt !== ch && BY_FIRST[alt]) n += BY_FIRST[alt].length;
+        return n;
+      }
+
+      function oppMinAtkDepth(ch) {
+        let d = SYL_ATK_DEPTH.get(ch);
+        const alt = getDueum(ch);
+        if (alt && alt !== ch) {
+          const d2 = SYL_ATK_DEPTH.get(alt);
+          if (d2 !== undefined && (d === undefined || d2 < d)) d = d2;
+        }
+        return d === undefined ? Infinity : d;
+      }
+
+      function hasRouteSyl(ch, alt) {
+        if (ROUTE_SYLS.has(ch) || RARE_ROUTE_SYLS.has(ch) || LOOP_SYLS.has(ch)) return true;
+        if (alt && alt !== ch && (ROUTE_SYLS.has(alt) || RARE_ROUTE_SYLS.has(alt) || LOOP_SYLS.has(alt))) return true;
+        return false;
+      }
+
+      // 단어 하나를 아래 4+1 카테고리로 분류한다: { cat, sub, badge, title }
+      //  · atk   공격 단어: IKKI_ATTACK(최소 승리 수) 또는 상대가 이을 단어가 없는 1수 승리
+      //  · route 루트(공뤂) 단어: IKKI_ROUTE / IKKI_RARE_ROUTE / IKKI_LOOP 또는 끝 음절이 루트 계열(상대 승리 수 없음)
+      //  · yield 양보 단어: 시작 음절은 지는 음절이 아닌데 끝 음절이 상대의 필승 공격 음절 → (상대 승리 수 + 1)수 이내 패배
+      //  · def   패배(방어) 단어: IKKI_DEFENSE(수세 음절에서 최대한 버티는 수) → depth수 이내 패배
+      //  · norm  일반 단어: 위에 해당 없음
+      function classifyDictWord(w) {
+        const startCh = w[0];
+        const nextCh = w[w.length - 1];
+        const nextAlt = getDueum(nextCh);
+        const oppCount = oppCountFor(nextCh);
+        const atkDepth = WORD_ATK_DEPTH.get(w);
+
+        // (A) 공격 단어
+        if (atkDepth !== undefined || oppCount === 0) {
+          const d = oppCount === 0 ? 1 : atkDepth;
+          if (d <= 1) {
+            return { cat: "atk", sub: 1, badge: "1수 승리", title: "공격 단어 (1수 이내 승리)" };
+          }
+          return { cat: "atk", sub: d, badge: d + "수 승리", title: "공격 단어 (" + d + "수 이내 승리)" };
+        }
+        if (MUST_WORD.has(w)) {
+          return { cat: "atk", sub: 0, badge: "필수 공격", title: "공격 단어 (필수 공격)" };
+        }
+
+        // (B) 루트(공뤂) 단어
+        if (ROUTE_WORDS.has(w)) return { cat: "route", sub: 1, badge: "주요루트", title: "루트(공뤂) 단어" };
+        if (RARE_ROUTE_WORDS.has(w)) return { cat: "route", sub: 2, badge: "희귀루트", title: "루트(공뤂) 단어" };
+        if (LOOP_WORDS.has(w)) return { cat: "route", sub: 3, badge: "돌림", title: "루트(공뤂) 단어" };
+        const oppAtk = oppMinAtkDepth(nextCh);
+        if (!WORD_DEF_DEPTH.has(w) && oppAtk === Infinity && hasRouteSyl(nextCh, nextAlt)) {
+          return { cat: "route", sub: 4, badge: "루트", title: "루트(공뤂) 단어" };
+        }
+
+        // (C) 양보 단어
+        if (!LOSING_SYLS.has(startCh) && oppAtk < Infinity) {
+          const loseIn = oppAtk + 1;
+          return { cat: "yield", sub: loseIn, loseIn: loseIn, badge: loseIn + "수 패배", title: "양보 단어 (" + loseIn + "수 이내 패배)" };
+        }
+
+        // (D) 패배(방어) 단어
+        const defDepth = WORD_DEF_DEPTH.get(w);
+        if (defDepth !== undefined) {
+          return { cat: "def", sub: defDepth, loseIn: defDepth, badge: "방어 " + defDepth + "수", title: "패배 단어 (" + defDepth + "수 이내 패배 · 방어)" };
+        }
+        if (LOSING_SYLS.has(startCh) && oppAtk < Infinity) {
+          const loseIn = oppAtk + 1;
+          return { cat: "def", sub: loseIn, loseIn: loseIn, badge: "방어 " + loseIn + "수", title: "패배 단어 (" + loseIn + "수 이내 패배 · 방어)" };
+        }
+
+        // (E) 일반 단어
+        return { cat: "norm", sub: 0, badge: "일반", title: "일반 단어" };
+      }
+
+      const SECTION_PAGE = 30;
+      const SECTION_MORE = 50;
+      let currentSections = [];
+      const shownMap = new Map();
+      const collapsedSet = new Set();
+
+      function collectMatches(q) {
+        if (q.length === 1) {
+          const alt = getDueum(q);
+          const l1 = BY_FIRST[q] || [];
+          const l2 = alt && alt !== q ? (BY_FIRST[alt] || []) : [];
+          return l1.concat(l2);
+        }
+        const out = [];
+        for (let i = 0; i < ALL_LIST.length; i++) {
+          if (ALL_LIST[i].includes(q)) out.push(ALL_LIST[i]);
+        }
+        return out;
+      }
+
+      function buildSections(matches, filter) {
+        const buckets = new Map();
+        const counts = { atk: 0, route: 0, yield: 0, def: 0, norm: 0 };
+        for (let i = 0; i < matches.length; i++) {
+          const w = matches[i];
+          const info = classifyDictWord(w);
+          counts[info.cat]++;
+          if (filter && filter !== "all" && info.cat !== filter) continue;
+          let b = buckets.get(info.title);
+          if (!b) {
+            b = { cat: info.cat, title: info.title, sub: info.sub, items: [] };
+            buckets.set(info.title, b);
+          }
+          const nextCh = w[w.length - 1];
+          b.items.push({ w: w, info: info, nextCh: nextCh, oppCount: oppCountFor(nextCh) });
+        }
+        const sections = Array.from(buckets.values());
+        for (let i = 0; i < sections.length; i++) {
+          const s = sections[i];
+          s.items.sort((a, b) => {
+            if (a.nextCh !== b.nextCh) return a.nextCh < b.nextCh ? -1 : 1;
+            if (a.info.sub !== b.info.sub) return a.info.sub - b.info.sub;
+            return a.w < b.w ? -1 : (a.w > b.w ? 1 : 0);
+          });
+          const edges = new Set();
+          for (let j = 0; j < s.items.length; j++) edges.add(s.items[j].nextCh);
+          s.edges = edges.size;
+        }
+        sections.sort((a, b) => {
+          const ca = CAT_ORDER[a.cat], cb = CAT_ORDER[b.cat];
+          if (ca !== cb) return ca - cb;
+          if (a.cat === "yield" || a.cat === "def") return b.sub - a.sub; // 오래 버티는 순
+          return a.sub - b.sub; // 공격은 빠른 승리 순, 루트는 주요→희귀→돌림→루트
+        });
+        return { total: matches.length, counts: counts, sections: sections };
+      }
+
+      function escapeDictHtml(s) {
+        return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      }
+
+      function dictItemHtml(item) {
+        const meta = CAT_META[item.info.cat];
+        const startCh = item.w[0];
+        return '<div class="dict-item" data-w="' + escapeDictHtml(item.w) + '">' +
+          '<div class="dict-item-head">' +
+          '<span class="dict-word"><span class="dict-edge"><span class="edge-start">' + escapeDictHtml(startCh) + '</span> → <span class="edge-end ' + meta.edge + '">' + escapeDictHtml(item.nextCh) + '</span></span><span class="dict-word-text">' + escapeDictHtml(item.w) + '</span></span>' +
+          '<div class="dict-badges"><span class="dict-badge ' + meta.badge + '">' + escapeDictHtml(item.info.badge) + '</span><span class="dict-badge dict-badge-follow">후속 ' + item.oppCount.toLocaleString() + '개</span></div>' +
+          '</div>' +
+          '<div class="dict-def-box hidden">뜻 불러오는 중...</div>' +
+          '</div>';
+      }
+
+      function dictSectionBodyHtml(sec) {
+        const shown = Math.min(sec.items.length, shownMap.get(sec.title) || SECTION_PAGE);
+        let html = "";
+        for (let i = 0; i < shown; i++) html += dictItemHtml(sec.items[i]);
+        if (shown < sec.items.length) {
+          html += '<button class="dict-more" type="button" data-role="more">더 보기 · 남은 ' + (sec.items.length - shown).toLocaleString() + '개</button>';
+        }
+        return html;
+      }
+
+      function dictSectionHtml(sec, idx) {
+        const meta = CAT_META[sec.cat];
+        const collapsed = collapsedSet.has(sec.title);
+        return '<div class="dict-section' + (collapsed ? " collapsed" : "") + '" data-idx="' + idx + '">' +
+          '<button class="dict-sec-head" type="button" data-role="toggle" aria-expanded="' + (collapsed ? "false" : "true") + '">' +
+          '<span class="dict-sec-title"><span class="dot ' + meta.dot + '"></span>' + escapeDictHtml(sec.title) + '</span>' +
+          '<span class="dict-sec-meta">' + sec.edges.toLocaleString() + ' 엣지 · ' + sec.items.length.toLocaleString() + ' 단어 <span class="dict-sec-chev">▾</span></span>' +
+          '</button>' +
+          '<div class="dict-sec-body">' + dictSectionBodyHtml(sec) + '</div>' +
+          '</div>';
       }
 
       function renderDictSearch() {
         const q = dictInput.value.trim();
         dictList.innerHTML = "";
         if (!q) {
-          dictMeta.textContent = "예: '창', '준', '견'을 입력하면 한방·공격 → 루트 → 방어 → 일반 순으로 정렬해 드려요.";
+          currentSections = [];
+          dictMeta.textContent = "예: '원', '창', '견'을 검색하면 공격(승리) → 루트(공뤂) → 양보(패배) → 패배(방어) → 일반 순으로 묶어 보여드려요.";
           return;
         }
-        let matches = [];
-        if (q.length === 1) {
-          const alt = getDueum(q);
-          const l1 = BY_FIRST[q] || [];
-          const l2 = alt ? (BY_FIRST[alt] || []) : [];
-          matches = l1.concat(l2);
-        } else {
-          for (let i = 0; i < ALL_LIST.length; i++) {
-            if (ALL_LIST[i].includes(q)) matches.push(ALL_LIST[i]);
-          }
+        const matches = collectMatches(q);
+        if (matches.length === 0) {
+          currentSections = [];
+          dictMeta.textContent = "'" + q + "'에 해당하는 단어가 없어요.";
+          return;
         }
-
-        const scored = [];
-        for (let i = 0; i < matches.length; i++) {
-          const w = matches[i];
-          const info = WORD_RANK.get(w) || { tier: 7, badge: "일반/패배", cls: "badge-norm", sub: 0 };
-          if (dictFilter === "atk" && info.tier > 2) continue;
-          if (dictFilter === "route" && (info.tier < 3 || info.tier > 5)) continue;
-          if (dictFilter === "def" && info.tier !== 6) continue;
-          const nextCh = w[w.length - 1];
-          const nextAlt = getDueum(nextCh);
-          const oppCount = (BY_FIRST[nextCh] ? BY_FIRST[nextCh].length : 0) + (nextAlt && BY_FIRST[nextAlt] ? BY_FIRST[nextAlt].length : 0);
-          scored.push({ w, info, oppCount });
+        const built = buildSections(matches, dictFilter);
+        currentSections = built.sections;
+        shownMap.clear();
+        collapsedSet.clear();
+        const c = built.counts;
+        const filterNote = dictFilter === "all" ? "" : " · 필터: " + CAT_META[dictFilter].label;
+        if (built.sections.length === 0) {
+          dictMeta.textContent = "총 " + built.total.toLocaleString() + "개 · 공격 " + c.atk + " · 루트 " + c.route + " · 양보 " + c.yield + " · 패배 " + c.def + " · 일반 " + c.norm + filterNote + " — 이 필터에 해당하는 단어가 없어요.";
+          return;
         }
-
-        scored.sort((a, b) => {
-          if (a.info.tier !== b.info.tier) return a.info.tier - b.info.tier;
-          if (a.info.sub !== b.info.sub) return a.info.sub - b.info.sub;
-          return a.oppCount - b.oppCount;
-        });
-
-        dictMeta.textContent = `총 ${scored.length.toLocaleString()}개 (상위 60개 표시 · 누르면 뜻 보기)`;
-        const top = scored.slice(0, 60);
-        for (const item of top) {
-          const el = document.createElement("div");
-          el.className = "dict-item";
-          el.innerHTML = `
-            <div class="dict-item-head">
-              <span class="dict-word">${item.w}</span>
-              <div class="dict-badges">
-                <span class="${item.info.cls}">${item.info.badge}</span>
-                <span class="badge-norm">후속 ${item.oppCount.toLocaleString()}개</span>
-              </div>
-            </div>
-            <div class="dict-def-box hidden">뜻 불러오는 중...</div>
-          `;
-          el.addEventListener("click", async () => {
-            const box = el.querySelector(".dict-def-box");
-            if (!box.classList.contains("hidden")) {
-              box.classList.add("hidden");
-              return;
-            }
-            box.classList.remove("hidden");
-            if (box.dataset.loaded) return;
-            try {
-              const res = await fetch("api/define?word=" + encodeURIComponent(item.w));
-              if (!res.ok) throw new Error("no backend");
-              const data = await res.json();
-              if (data.ok && data.meanings && data.meanings.length > 0) {
-                box.innerHTML = data.meanings.map((m, idx) => `${idx + 1}. ${m}`).join("<br>");
-              } else {
-                box.innerHTML = `<a href="https://ko.dict.naver.com/#/search?query=${encodeURIComponent(item.w)}" target="_blank" rel="noopener">네이버 국어사전에서 뜻 보기 ↗</a>`;
-              }
-              box.dataset.loaded = "1";
-            } catch (_) {
-              box.innerHTML = `<a href="https://ko.dict.naver.com/#/search?query=${encodeURIComponent(item.w)}" target="_blank" rel="noopener">네이버 국어사전에서 뜻 보기 ↗</a>`;
-              box.dataset.loaded = "1";
-            }
-          });
-          dictList.appendChild(el);
-        }
+        let html = "";
+        for (let i = 0; i < built.sections.length; i++) html += dictSectionHtml(built.sections[i], i);
+        dictList.innerHTML = html;
+        dictMeta.textContent = "총 " + built.total.toLocaleString() + "개 · 공격 " + c.atk + " · 루트 " + c.route + " · 양보 " + c.yield + " · 패배 " + c.def + " · 일반 " + c.norm + filterNote + " · 누르면 뜻 보기";
       }
+
+      dictList.addEventListener("click", async (e) => {
+        const target = e.target;
+        if (!target || !target.closest) return;
+
+        const head = target.closest(".dict-sec-head");
+        if (head) {
+          const secEl = head.closest(".dict-section");
+          if (!secEl) return;
+          const sec = currentSections[Number(secEl.dataset.idx)];
+          if (!sec) return;
+          secEl.classList.toggle("collapsed");
+          const isCollapsed = secEl.classList.contains("collapsed");
+          head.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
+          if (isCollapsed) collapsedSet.add(sec.title); else collapsedSet.delete(sec.title);
+          return;
+        }
+
+        const more = target.closest(".dict-more");
+        if (more) {
+          const secEl = more.closest(".dict-section");
+          if (!secEl) return;
+          const sec = currentSections[Number(secEl.dataset.idx)];
+          if (!sec) return;
+          const cur = shownMap.get(sec.title) || SECTION_PAGE;
+          shownMap.set(sec.title, cur + SECTION_MORE);
+          const body = secEl.querySelector(".dict-sec-body");
+          if (body) body.innerHTML = dictSectionBodyHtml(sec);
+          return;
+        }
+
+        const item = target.closest(".dict-item");
+        if (!item) return;
+        const box = item.querySelector(".dict-def-box");
+        if (!box) return;
+        if (!box.classList.contains("hidden")) {
+          box.classList.add("hidden");
+          return;
+        }
+        box.classList.remove("hidden");
+        if (box.dataset.loaded) return;
+        const w = item.dataset.w;
+        try {
+          const res = await fetch("api/define?word=" + encodeURIComponent(w));
+          if (!res.ok) throw new Error("no backend");
+          const data = await res.json();
+          if (data.ok && data.meanings && data.meanings.length > 0) {
+            box.innerHTML = data.meanings.map((m, idx) => (idx + 1) + ". " + escapeDictHtml(m)).join("<br>");
+          } else {
+            box.innerHTML = `<a href="https://ko.dict.naver.com/#/search?query=${encodeURIComponent(w)}" target="_blank" rel="noopener">네이버 국어사전에서 뜻 보기 ↗</a>`;
+          }
+          box.dataset.loaded = "1";
+        } catch (_) {
+          box.innerHTML = `<a href="https://ko.dict.naver.com/#/search?query=${encodeURIComponent(w)}" target="_blank" rel="noopener">네이버 국어사전에서 뜻 보기 ↗</a>`;
+          box.dataset.loaded = "1";
+        }
+      });
 
       document.getElementById("dictForm").addEventListener("submit", (e) => {
         e.preventDefault();
@@ -3144,6 +3472,28 @@
           renderDictSearch();
         });
       });
+
+      // 검증/디버그용 (화면 동작에는 영향 없음)
+      window.__dictDebug = {
+        classifyDictWord: classifyDictWord,
+        oppCountFor: oppCountFor,
+        oppMinAtkDepth: oppMinAtkDepth,
+        collectMatches: collectMatches,
+        searchSections: function (q, filter) {
+          const built = buildSections(collectMatches(q), filter || "all");
+          return {
+            total: built.total,
+            counts: built.counts,
+            sections: built.sections.map((s) => ({
+              cat: s.cat,
+              title: s.title,
+              sub: s.sub,
+              edges: s.edges,
+              words: s.items.map((it) => ({ w: it.w, badge: it.info.badge, nextCh: it.nextCh, oppCount: it.oppCount }))
+            }))
+          };
+        }
+      };
     })();
   </script>
 </body>
