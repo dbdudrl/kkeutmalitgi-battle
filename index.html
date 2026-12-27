@@ -808,6 +808,13 @@
           </div>
         </div>
 
+        <div class="controls-row">
+          <div class="chip-group" id="aiTurnGroup" role="group" aria-label="선공·후공 선택">
+            <button class="chip active" data-turn="me" type="button">선공 (나 먼저)</button>
+            <button class="chip" data-turn="ai" type="button">후공 (AI 먼저)</button>
+          </div>
+        </div>
+
         <div class="rule-desc" id="aiRuleDesc">
           구엜룰: 두음법칙 허용 · 2글자 이상 · 첫 턴 한방단어 매너 금지
         </div>
@@ -1234,6 +1241,8 @@
       let aiTurn = "me";
       let aiRule = "guel";
       let aiDiff = "normal";
+      let aiStartTurn = "me"; // "me" = 선공(나 먼저), "ai" = 후공(AI 먼저)
+      let aiGameSeq = 0; // 새 게임/종료 시 이전 setTimeout(AI 차례) 취소용
       function aiBotName(diff) {
         const d = diff || aiDiff;
         if (d === "easy") return "초보 봇";
@@ -1333,6 +1342,154 @@
           d = MIN_ATTACK_DEPTH[alt];
         }
         return d;
+      }
+
+      // ---- AI 선공/후공: AI가 첫 단어를 고를 때 쓰는 도우미 ----
+      // 쿵따룰(3글자)에서 음절별 3글자 단어 수
+      const AI_FIRST3_COUNT = Object.create(null);
+      for (const ch in BY_FIRST) {
+        const list = BY_FIRST[ch];
+        let c3 = 0;
+        for (let i = 0; i < list.length; i++) {
+          if (list[i].length === 3) c3++;
+        }
+        AI_FIRST3_COUNT[ch] = c3;
+      }
+
+      const AI_REPLY_BASE_CACHE = Object.create(null);
+
+      // 해당 음절로 상대(플레이어)가 이을 수 있는 단어 수의 기본값 (두음법칙 포함)
+      function aiReplyBase(syl) {
+        const cacheKey = aiRule + ":" + syl;
+        if (AI_REPLY_BASE_CACHE[cacheKey] !== undefined) return AI_REPLY_BASE_CACHE[cacheKey];
+        let n = 0;
+        if (aiRule === "front") {
+          n = (BY_LAST[syl] || []).length;
+          const revs = REV_DUEUM[syl] || [];
+          for (let r = 0; r < revs.length; r++) {
+            n += (BY_LAST[revs[r]] || []).length;
+          }
+        } else {
+          const alt = getDueum(syl);
+          if (aiRule === "kungtta") {
+            n = (AI_FIRST3_COUNT[syl] || 0) + (alt ? (AI_FIRST3_COUNT[alt] || 0) : 0);
+          } else {
+            n = (BY_FIRST[syl] || []).length + (alt ? (BY_FIRST[alt] || []).length : 0);
+          }
+        }
+        AI_REPLY_BASE_CACHE[cacheKey] = n;
+        return n;
+      }
+
+      // 단어 자신을 이미 쓴 단어로 뺀 상대의 후속 단어 수. 0이면 한방단어(상대가 이을 수 없음).
+      function aiReplyCountForWord(word) {
+        if (aiRule === "front") {
+          const target = word[0];
+          let n = aiReplyBase(target);
+          const endCh = word[word.length - 1];
+          if (endCh === target || getDueum(endCh) === target) n -= 1;
+          return n;
+        }
+        const target = word[word.length - 1];
+        const alt = getDueum(target);
+        let n = aiReplyBase(target);
+        if (word[0] === target || (alt && word[0] === alt)) n -= 1;
+        return n;
+      }
+
+      const AI_OPENING_POOLS = Object.create(null);
+
+      // 규칙별 AI 첫 단어 후보 풀 (필요할 때 한 번만 만들어 캐시)
+      //  · 첫 턴 한방단어 매너 금지: 상대가 이을 단어가 1개 이상 있는 단어만 담는다(aiReplyCountForWord > 0).
+      function getAiOpeningPools() {
+        const cached = AI_OPENING_POOLS[aiRule];
+        if (cached) return cached;
+        const pools = {
+          easy: [],
+          normal: [],
+          hardDefRoute: [],
+          hardDef: [],
+          hardSafeRoute: [],
+          hardSafe: [],
+          hardTight: []
+        };
+        // 후보가 아주 많아도 메모리·시간을 아끼려고 풀마다 최대 POOL_CAP개만 무작위 저수지 샘플링으로 담는다
+        const POOL_CAP = 600;
+        const seen = { easy: 0, normal: 0, hardDefRoute: 0, hardDef: 0, hardSafeRoute: 0, hardSafe: 0, hardTight: 0 };
+        function addSample(name, word) {
+          const arr = pools[name];
+          const n = ++seen[name];
+          if (arr.length < POOL_CAP) { arr.push(word); return; }
+          const j = Math.floor(Math.random() * n);
+          if (j < POOL_CAP) arr[j] = word;
+        }
+        for (let i = 0; i < ALL_LIST.length; i++) {
+          const w = ALL_LIST[i];
+          if (aiRule === "kungtta") {
+            if (w.length !== 3) continue;
+          } else if (w.length < 2 || w.length > 12) continue;
+          const rc = aiReplyCountForWord(w);
+          if (rc <= 0) continue; // 첫 턴 한방단어 금지
+          if (aiRule === "guel" || aiRule === "norule") {
+            const dest = w[w.length - 1];
+            const alt = getDueum(dest);
+            const isRoute = !!(IKKI_ROUTE[dest] || IKKI_RARE_ROUTE[dest] || IKKI_LOOP[dest]);
+            const isDef = !!((IKKI_DEFENSE[dest] && IKKI_DEFENSE[dest].length > 0) ||
+              (alt && IKKI_DEFENSE[alt] && IKKI_DEFENSE[alt].length > 0));
+            if (w.length <= 3 && rc >= 15) addSample("easy", w);
+            if (w.length <= 4 && rc >= 3 && rc <= 200) addSample("normal", w);
+            if (isDef) {
+              if (isRoute) addSample("hardDefRoute", w);
+              addSample("hardDef", w);
+            }
+            if (getAttackDepth(dest) >= 99) {
+              if (isRoute) addSample("hardSafeRoute", w);
+              addSample("hardSafe", w);
+            }
+          } else {
+            // 앞말잇기·쿵따룰: 상대의 후속 단어 수가 적을수록 상대가 어렵다
+            const dest = aiRule === "front" ? w[0] : w[w.length - 1];
+            const isRoute = !!(IKKI_ROUTE[dest] || IKKI_RARE_ROUTE[dest] || IKKI_LOOP[dest]);
+            if (w.length <= 3 && rc >= 15) addSample("easy", w);
+            if (rc >= 3) addSample("normal", w);
+            if (rc >= 1 && rc <= 5) {
+              if (isRoute) addSample("hardSafeRoute", w);
+              addSample("hardTight", w);
+            }
+          }
+        }
+        AI_OPENING_POOLS[aiRule] = pools;
+        return pools;
+      }
+
+      // AI가 후공일 때 낼 첫 단어를 고른다 (난이도별 전략, 첫 턴 한방단어는 제외)
+      function pickAiOpeningWord() {
+        const pools = getAiOpeningPools();
+        let pool = null;
+        let note = "";
+        if (aiDiff === "easy") {
+          pool = pools.easy.length > 0 ? pools.easy : pools.normal;
+          note = "초급 일상 어휘";
+        } else if (aiDiff === "normal") {
+          pool = pools.normal.length > 0 ? pools.normal : pools.easy;
+          note = "중급 압박";
+        } else {
+          // hard: 상대가 수세에 몰리는 음절/루트로 시작하되 한방단어는 피한다
+          if (pools.hardDefRoute.length > 0) { pool = pools.hardDefRoute; note = "이끼 엔진 루트 선점!"; }
+          else if (pools.hardDef.length > 0) { pool = pools.hardDef; note = "이끼 엔진 수세 압박!"; }
+          else if (pools.hardSafeRoute.length > 0) { pool = pools.hardSafeRoute; note = "이끼 엔진 루트 선점!"; }
+          else if (pools.hardSafe.length > 0) { pool = pools.hardSafe; note = "이끼 엔진 압박!"; }
+          else if (pools.hardTight.length > 0) { pool = pools.hardTight; note = "이끼 엔진 압박!"; }
+          else pool = pools.normal.length > 0 ? pools.normal : pools.easy;
+        }
+        if (!pool || pool.length === 0) {
+          // 안전 후보가 하나도 없는 드문 경우: 규칙에 맞는 아무 단어나 고른다
+          const fallback = ALL_LIST.filter((w) => (aiRule === "kungtta" ? w.length === 3 : (w.length >= 2 && w.length <= 12)));
+          if (fallback.length === 0) return null;
+          return { word: fallback[Math.floor(Math.random() * fallback.length)], note: "랜덤 시작" };
+        }
+        const word = pool[Math.floor(Math.random() * pool.length)];
+        return { word, note };
       }
 
       // Build syllable-to-destination edge table for fast df-pn search
@@ -1761,6 +1918,7 @@
       }
 
       function endAiGame(winner, msg) {
+        aiGameSeq++;
         aiTurn = "over";
         stopTimer();
         aiTurnStartedAt = 0;
@@ -1798,12 +1956,17 @@
 
         if (aiChain.length === 0) {
           aiNextChar.textContent = aiRule === "kungtta" ? "3자" : "자";
-          aiPromptText.textContent = aiRule === "kungtta"
-            ? "한글 3글자 단어로 시작하세요!"
-            : "아무 한글 단어나 입력해 시작하세요!";
-          aiPromptSub.textContent = aiRule === "front"
-            ? "이전 단어의 첫 글자로 끝나는 단어를 잇는 룰이에요"
-            : "두음법칙(녀→여, 리→이 등) 자동 적용";
+          if (aiTurn === "ai") {
+            aiPromptText.textContent = `${aiBotName()}이 첫 단어를 고르는 중...`;
+            aiPromptSub.textContent = "후공 (AI 먼저) · 곧 내 차례로 넘어가요";
+          } else {
+            aiPromptText.textContent = aiRule === "kungtta"
+              ? "한글 3글자 단어로 시작하세요!"
+              : "아무 한글 단어나 입력해 시작하세요!";
+            aiPromptSub.textContent = aiRule === "front"
+              ? "이전 단어의 첫 글자로 끝나는 단어를 잇는 룰이에요"
+              : "두음법칙(녀→여, 리→이 등) 자동 적용";
+          }
         } else {
           const prevWord = aiChain[aiChain.length - 1].word;
           const label = formatWordWithDueum(prevWord, aiRule);
@@ -1812,6 +1975,11 @@
           aiPromptText.textContent = `${label} → ${next.text}!`;
           aiPromptSub.textContent = aiTurn === "ai" ? `${aiBotName()}이 단어를 고르는 중...` : `현재 ${aiChain.length}단어 연결 중`;
         }
+        if (aiEmpty) {
+          aiEmpty.textContent = (aiTurn === "ai" && aiChain.length === 0)
+            ? `${aiBotName()}이 첫 단어를 고르는 중이에요...`
+            : "첫 단어를 입력하면 AI와 바로 끝말잇기 대결이 시작돼요!";
+        }
         renderTiles(aiTilesFlow, aiEmpty, aiChain, null, aiRule);
         updateAiClocks();
         updateAiTimerBar();
@@ -1819,8 +1987,10 @@
 
       function resetAiGame() {
         stopTimer();
+        aiGameSeq++;
+        const seq = aiGameSeq;
         aiChain = [];
-        aiTurn = "me";
+        aiTurn = aiStartTurn === "ai" ? "ai" : "me";
         aiUserLeftMs = AI_BANK_MS;
         aiBotLeftMs = AI_BANK_MS;
         aiTurnStartedAt = 0;
@@ -1828,9 +1998,58 @@
         aiInput.disabled = false;
         aiSubmitBtn.disabled = false;
         aiInput.value = "";
+        aiFeedback.className = "feedback-msg";
         aiFeedback.textContent = "";
         refreshAiUI();
-        aiInput.focus();
+        if (aiTurn === "ai") {
+          startAiOpeningMove(seq);
+        } else {
+          aiInput.focus();
+        }
+      }
+
+      // 후공(AI 먼저): AI가 첫 단어를 고르고(첫 턴 한방단어 금지) 플레이어 차례로 넘긴다.
+      //  · 타이머·중복·두음법칙·승패 처리는 이후 일반 차례와 같은 경로를 탄다.
+      function startAiOpeningMove(seq) {
+        aiTurn = "ai";
+        aiBotTurnStartedAt = Date.now();
+        refreshAiUI();
+        setTimeout(() => {
+          if (seq !== aiGameSeq || aiTurn !== "ai" || aiChain.length > 0) return;
+          const result = pickAiOpeningWord();
+          // AI 차례에 실제로 쓴 시간만큼 AI의 남은 시간에서 차감
+          if (timerEnabled) {
+            const botElapsed = Math.max(0, Date.now() - (aiBotTurnStartedAt || Date.now()));
+            const botLeft = Math.max(0, aiBotLeftMs - botElapsed);
+            aiBotLeftMs = botLeft > 0 ? Math.max(MIN_TURN_MS, botLeft) : 0;
+          }
+          aiBotTurnStartedAt = 0;
+          if (timerEnabled && aiBotLeftMs <= 0) {
+            aiBotLeftMs = 0;
+            updateAiClocks();
+            endAiGame("me", `시간 초과! ${aiBotName()}이 시간을 다 써서 내가 이겼어요!`);
+            refreshAiUI();
+            return;
+          }
+          if (!result) {
+            aiTurn = "me";
+            aiFeedback.className = "feedback-msg";
+            aiFeedback.textContent = "규칙에 맞는 첫 단어를 찾지 못해 내가 먼저 시작해요.";
+            refreshAiUI();
+            aiInput.focus();
+            return;
+          }
+          const chosen = result.word;
+          aiChain.push({ word: chosen, who: "ai", name: aiBotName(), dueum: false });
+          aiTurn = "me";
+          refreshAiUI();
+          if (aiDiff === "hard") {
+            aiFeedback.className = "feedback-msg ok";
+            aiFeedback.textContent = `${aiBotName()}: ${result.note}`;
+          }
+          startTimer();
+          aiInput.focus();
+        }, 420);
       }
 
       document.getElementById("aiRestartBtn").addEventListener("click", resetAiGame);
@@ -1851,6 +2070,19 @@
         document.querySelectorAll("#aiDiffGroup .chip").forEach((c) => c.classList.remove("active"));
         btn.classList.add("active");
         resetAiGame();
+      });
+
+      // 선공(나 먼저) / 후공(AI 먼저) 선택: 다음 ‘새 게임’부터 적용된다 (진행 중인 판은 유지).
+      document.getElementById("aiTurnGroup").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-turn]");
+        if (!btn) return;
+        aiStartTurn = btn.dataset.turn === "ai" ? "ai" : "me";
+        document.querySelectorAll("#aiTurnGroup .chip").forEach((c) => c.classList.remove("active"));
+        btn.classList.add("active");
+        aiFeedback.className = "feedback-msg ok";
+        aiFeedback.textContent = aiStartTurn === "ai"
+          ? "후공 선택! ‘새 게임’을 누르면 AI가 먼저 시작해요."
+          : "선공 선택! ‘새 게임’을 누르면 내가 먼저 시작해요.";
       });
 
       timerToggleBtn.addEventListener("click", () => {
@@ -1957,9 +2189,11 @@
         aiTurn = "ai";
         stopTimer();
         aiBotTurnStartedAt = Date.now();
+        const seq = aiGameSeq;
         refreshAiUI();
 
         setTimeout(() => {
+          if (seq !== aiGameSeq || aiTurn !== "ai") return;
           const used = new Set(aiChain.map((x) => x.word));
           const result = pickAiWord(word, used);
           // AI 차례에 실제로 쓴 시간만큼 AI의 남은 시간에서 차감
@@ -3206,6 +3440,7 @@
       const dictMeta = document.getElementById("dictMeta");
       const dictHint = document.getElementById("dictHint");
       let dictFilter = "all";
+      let dictQuery = ""; // 마지막으로 검색한 음절/단어 (입력창을 비워도 결과 헤더에 유지)
 
       // ---- 단어 분류(공격·루트(공뤂)·양보·패배(방어)·일반) 데이터 ----
       const WORD_ATK_DEPTH = new Map();   // 공격 단어 → 최소 승리 수
@@ -3455,8 +3690,8 @@
         return parts.join(" · ");
       }
 
-      function renderDictSearch() {
-        const q = dictInput.value.trim();
+      function renderDictSearch(qArg) {
+        const q = qArg === undefined ? dictQuery : String(qArg).trim();
         dictList.innerHTML = "";
         if (dictHint) dictHint.classList.toggle("hidden", !!q);
         if (!q) {
@@ -3475,13 +3710,13 @@
         shownMap.clear();
         collapsedSet.clear();
         if (built.sections.length === 0) {
-          dictMeta.textContent = "총 " + built.total.toLocaleString() + "개 · " + CAT_META[dictFilter].label + " 필터에 해당하는 단어가 없어요";
+          dictMeta.textContent = "'" + q + "' 검색 · 총 " + built.total.toLocaleString() + "개 · " + CAT_META[dictFilter].label + " 필터에 해당하는 단어가 없어요";
           return;
         }
         let html = "";
         for (let i = 0; i < built.sections.length; i++) html += dictSectionHtml(built.sections[i], i);
         dictList.innerHTML = html;
-        dictMeta.textContent = dictMetaSummary(built, dictFilter);
+        dictMeta.textContent = "'" + q + "' 검색 · " + dictMetaSummary(built, dictFilter);
       }
 
       dictList.addEventListener("click", async (e) => {
@@ -3543,11 +3778,15 @@
 
       document.getElementById("dictForm").addEventListener("submit", (e) => {
         e.preventDefault();
+        const q = dictInput.value.trim();
+        dictQuery = q;
+        renderDictSearch(q);
+        // 검색 결과를 그린 뒤 입력창을 비우고 모바일 키보드를 내려 다음 단어를 바로 입력하게 한다.
+        dictInput.value = "";
         dictInput.blur();
-        renderDictSearch();
       });
       dictInput.addEventListener("input", () => {
-        if (dictHint) dictHint.classList.toggle("hidden", dictInput.value.trim().length > 0);
+        if (dictHint) dictHint.classList.toggle("hidden", dictInput.value.trim().length > 0 || !!dictQuery);
       });
       document.querySelectorAll("#dictFilterRow .chip").forEach((btn) => {
         btn.addEventListener("click", () => {
