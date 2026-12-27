@@ -1439,15 +1439,17 @@
 
       const AI_OPENING_POOLS = Object.create(null);
 
-      // ---- 첫 턴(후공) AI 오프닝: 유도단어·함정 단어 금지 ----
+      // ---- 첫 턴(후공) AI 오프닝 ----
+      //  A) 구엜룰 중급·고수: '중립 루트' 단어로 시작 (아래 AI_NEUTRAL_* 참고)
+      //  B) 초보 봇·나머지 룰: 유도단어·함정 단어 없는 평범한 시작 단어
       //  톱 → 톱날지붕 → 붕어톱 같은 '유도단어'는 끝 음절이 방어·루트·희귀루트·돌림 음절인 경우가 많다.
-      //  · 구엜룰·노룰: 끝 음절(두음법칙 결과 포함)이 IKKI_DEFENSE / IKKI_ROUTE / IKKI_RARE_ROUTE / IKKI_LOOP 에 있으면 제외.
+      //  · 구엜룰·노룰(B): 끝 음절(두음법칙 결과 포함)이 IKKI_DEFENSE / IKKI_ROUTE / IKKI_RARE_ROUTE / IKKI_LOOP 에 있으면 제외.
       //    (IKKI_MUST_ATTACK·IKKI_ATTACK 음절은 플레이어가 공격할 수 있는 자리라 AI 함정이 아니다.
       //     이 표들까지 끝 음절에서 제외하면 후속 ≥10개인 음절이 남지 않아 공정한 시작이 불가능하다.)
       //  · 공격·방어·루트·돌림·필수공격 단어 목록에 속한 단어 자체도 오프닝으로 쓰지 않는다.
       //  · 플레이어의 후속 단어가 충분해야 함: 구엜룰·노룰·앞말잇기 ≥ 10, 쿵따룰 ≥ 3.
-      //  · 구엜룰·노룰: 플레이어의 '안전한 후속'(AI가 바로 한방/깊이 1~2 공격을 못 하는 응답)이 ≥ 10.
-      //  · 난이도와 무관하게 같은 안전 오프닝 풀을 쓰고, 2수째부터는 각 난이도 전략대로 둔다.
+      //  · 구엜룰·노룰(B): 플레이어의 '안전한 후속'(AI가 바로 한방/깊이 1~2 공격을 못 하는 응답)이 ≥ 10.
+      //  · B는 안전 오프닝 풀을 쓰고, 2수째부터는 각 난이도 전략대로 둔다.
       const AI_OPENING_MIN_REPLIES = { guel: 10, norule: 10, front: 10, kungtta: 3 };
       const AI_OPENING_MIN_SAFE = 10;
       const AI_OPENING_MAX_LEN = 4;
@@ -1537,6 +1539,90 @@
         return res;
       }
 
+      // ---- 구엜룰 중급·고수(후공) 첫 턴: '중립 루트' 오프닝 ----
+      //  평범한 단어로 시작하면 끝 음절이 공격 음절(IKKI_ATTACK/IKKI_MUST_ATTACK)이라 플레이어가 첫 수부터
+      //  한방을 넣을 수 있고, 반대로 톱처럼 방어·돌림 함정 음절로 시작하면 AI가 한쪽으로 끝내 버린다.
+      //  그래서 구엜룰 중급·고수는 끝 음절(두음법칙 포함)이 진짜 루트 음절(IKKI_ROUTE / IKKI_RARE_ROUTE)인
+      //  단어로 시작해 승부를 예측하기 힘든 루트 전투로 들어간다.
+      //  · 공격·필수공격·방어 음절이 아니고, 루트가 아닌 돌림 함정 음절(톱 등)이 아니다.
+      //  · 플레이어의 후속 단어가 충분(≥10)하고, 그중 AI의 즉시 공격(깊이 1~2)으로 이어지지 않는
+      //    안전한 응답도 충분(≥10)하다 → 어느 쪽도 즉시 끝나지 않는 중립 루트.
+      //  · 플레이어의 1수 한방 응답(상대가 이을 단어가 없는 응답)은 없다 (루트 음절은 공격 표에 없다).
+      //  · df-pn(구엜룰, 500ms·80,000국면)으로 다음 차례(플레이어)의 강제 승리가 증명된 루트 음절은 제외한다.
+      //  · 2수째부터는 각 난이도 전략(고수: 이끼 엔진 + df-pn 필승 루트) 그대로 둔다.
+      const AI_NEUTRAL_PROVEN_WIN_SYLS = new Set(["궤", "닢", "붕", "송", "식", "잎", "홍", "효", "곬", "삐"]);
+      const AI_NEUTRAL_SYL_STATS = Object.create(null);
+      const AI_NEUTRAL_POOL_PER_SYL = 30; // 음절별로 고르게 담아 매 판 끝 음절이 한쪽으로 쏠리지 않게 한다
+
+      // 중립 루트 음절이면 응답 통계 {total, trap, safe}, 아니면 null
+      function aiNeutralRootSylStats(syl) {
+        const key = aiRule + ":" + syl;
+        if (AI_NEUTRAL_SYL_STATS[key] !== undefined) return AI_NEUTRAL_SYL_STATS[key];
+        let res = null;
+        if (aiRule === "guel" &&
+            !AI_NEUTRAL_PROVEN_WIN_SYLS.has(syl) &&
+            !aiHasTableEntry(IKKI_ATTACK, syl) &&
+            !aiHasTableEntry(IKKI_MUST_ATTACK, syl) &&
+            !aiHasTableEntry(IKKI_DEFENSE, syl) &&
+            (aiHasTableEntry(IKKI_ROUTE, syl) || aiHasTableEntry(IKKI_RARE_ROUTE, syl))) {
+          const st = aiOpeningReplyStats(syl);
+          if (st.total >= AI_OPENING_MIN_REPLIES.guel && st.safe >= AI_OPENING_MIN_SAFE) res = st;
+        }
+        AI_NEUTRAL_SYL_STATS[key] = res;
+        return res;
+      }
+
+      // 단어 w가 중립 루트 음절로 끝나면 그 음절을, 아니면 null을 돌려준다
+      function aiNeutralRootSylForWord(w) {
+        const dest = w[w.length - 1];
+        const chars = aiOpeningChars(dest);
+        let rootSyl = null;
+        for (let i = 0; i < chars.length; i++) {
+          const c = chars[i];
+          if (aiHasTableEntry(IKKI_ATTACK, c) || aiHasTableEntry(IKKI_MUST_ATTACK, c) || aiHasTableEntry(IKKI_DEFENSE, c)) return null;
+          if (rootSyl) continue;
+          const st = aiNeutralRootSylStats(c);
+          if (!st) continue;
+          let safe = st.safe;
+          // w 자신도 플레이어 응답 목록에 들어 있으므로(이미 쓴 단어) 안전 응답 수에서 1을 뺀다
+          if (aiOpeningChars(c).indexOf(w[0]) >= 0 && !aiReplyIsTrapReply(w)) safe -= 1;
+          if (safe >= AI_OPENING_MIN_SAFE) rootSyl = c;
+        }
+        return rootSyl;
+      }
+
+      // 구엜룰 중급·고수 첫 단어 후보 풀 (음절별 저수지 샘플링으로 고르게 담는다)
+      let AI_NEUTRAL_OPENING_POOL = null;
+      function getAiNeutralOpeningPool() {
+        if (AI_NEUTRAL_OPENING_POOL) return AI_NEUTRAL_OPENING_POOL;
+        const perSyl = Object.create(null);
+        const seen = Object.create(null);
+        const minReplies = AI_OPENING_MIN_REPLIES.guel;
+        for (let i = 0; i < ALL_LIST.length; i++) {
+          const w = ALL_LIST[i];
+          if (w.length < 2 || w.length > AI_OPENING_MAX_LEN) continue;
+          if (AI_TACTIC_WORDS.has(w)) continue; // 공격·방어·루트·돌림 단어 자체 제외
+          if (aiReplyCountForWord(w) < minReplies) continue;
+          const rootSyl = aiNeutralRootSylForWord(w);
+          if (!rootSyl) continue;
+          let arr = perSyl[rootSyl];
+          if (!arr) arr = perSyl[rootSyl] = [];
+          const n = (seen[rootSyl] = (seen[rootSyl] || 0) + 1);
+          if (arr.length < AI_NEUTRAL_POOL_PER_SYL) arr.push(w);
+          else {
+            const j = Math.floor(Math.random() * n);
+            if (j < AI_NEUTRAL_POOL_PER_SYL) arr[j] = w;
+          }
+        }
+        const pool = [];
+        for (const s in perSyl) {
+          const arr = perSyl[s];
+          for (let i = 0; i < arr.length; i++) pool.push(arr[i]);
+        }
+        AI_NEUTRAL_OPENING_POOL = pool;
+        return pool;
+      }
+
       // 규칙별 AI 첫 단어 후보 풀 (필요할 때 한 번만 만들어 캐시)
       function getAiOpeningPools() {
         const cached = AI_OPENING_POOLS[aiRule];
@@ -1577,8 +1663,17 @@
         return pool;
       }
 
-      // AI가 후공일 때 낼 첫 단어를 고른다 (모든 난이도 공통: 유도단어 없는 평범한 시작 단어)
+      // AI가 후공일 때 낼 첫 단어를 고른다
+      //  · 구엜룰 중급·고수: 중립 루트 단어로 시작 (2수째부터는 각 난이도 전략대로: 고수는 이끼 엔진·df-pn 필승 루트)
+      //  · 초보 봇과 나머지 룰: 유도단어 없는 안전한 평범한 시작 단어
       function pickAiOpeningWord() {
+        if (aiRule === "guel" && (aiDiff === "normal" || aiDiff === "hard")) {
+          const neutralPool = getAiNeutralOpeningPool();
+          if (neutralPool && neutralPool.length > 0) {
+            const word = neutralPool[Math.floor(Math.random() * neutralPool.length)];
+            return { word, note: "중립 루트 시작" };
+          }
+        }
         const pool = getAiOpeningPools();
         if (!pool || pool.length === 0) {
           // 안전 후보가 하나도 없는 드문 경우: 규칙에 맞는 아무 단어나 고른다
