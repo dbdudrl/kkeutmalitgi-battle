@@ -908,6 +908,26 @@
     .coach-no-rec { font-size: 12.5px; color: var(--ink-sub); }
     .coach-tile-tappable { cursor: pointer; border-color: var(--accent); }
     .coach-tile-hint { font-size: 9.5px; font-weight: 700; color: var(--accent); }
+    /* 유리 / 중립 / 불리 배지 + 루트 판세 분포 */
+    .coach-adv {
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+      line-height: 1.4;
+      flex: 0 0 auto;
+    }
+    .coach-adv.good { background: var(--cat-route-soft); color: var(--cat-route); }
+    .coach-adv.mid { background: var(--accent-soft); color: var(--accent); }
+    .coach-adv.bad { background: var(--cat-def-soft); color: var(--cat-def); }
+    .coach-dist { display: flex; flex-direction: column; gap: 5px; }
+    .coach-dist-sum { font-size: 12.5px; font-weight: 700; color: var(--ink); line-height: 1.45; word-break: keep-all; }
+    .coach-dist-sum .adv-good { color: var(--cat-route); font-weight: 800; }
+    .coach-dist-sum .adv-mid { color: var(--accent); font-weight: 800; }
+    .coach-dist-sum .adv-bad { color: var(--cat-def); font-weight: 800; }
+    .coach-dist-row { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 1.45; color: var(--ink-sub); word-break: keep-all; }
+    .coach-dist-words { font-weight: 700; color: var(--ink); min-width: 0; }
 
     @media (max-width: 600px) {
       .app {
@@ -1169,6 +1189,12 @@
           <div class="chip-group" id="coachActionGroup">
             <button class="chip" id="coachUndoBtn" type="button" disabled>↩ 한 수 무르기</button>
             <button class="chip" id="coachRestartBtn" type="button">새 수련 시작</button>
+          </div>
+        </div>
+        <div class="controls-row">
+          <div class="chip-group" id="coachTurnGroup" role="group" aria-label="수련 선공·후공 선택">
+            <button class="chip active" data-turn="me" type="button">선공 (나 먼저)</button>
+            <button class="chip" data-turn="ai" type="button">후공 (AI 먼저)</button>
           </div>
         </div>
         <div class="rule-desc" id="coachRuleDesc">구엜룰: 두음법칙 허용 · 2글자 이상 · 첫 턴 한방단어 매너 금지</div>
@@ -2835,6 +2861,7 @@
       let coachTurn = "me"; // "me" | "ai" | "over"
       let coachRule = "guel";
       let coachDiff = "hard";
+      let coachStartTurn = "me"; // "me" = 선공(나 먼저), "ai" = 후공(AI 먼저)
       let coachSeq = 0;
       let coachHistory = []; // [{ turnNo, userWord, aiWord, aiChainIdx, report }]
       let coachViewIdx = -1; // -1 = 최신 해설
@@ -2866,6 +2893,7 @@
         const jong = (code >= 0xAC00 && code <= 0xD7A3) ? (code - 0xAC00) % 28 : 0;
         if (kind === "을") return jong ? "을" : "를";
         if (kind === "이") return jong ? "이" : "가";
+        if (kind === "은") return jong ? "은" : "는";
         if (kind === "으로") return (jong === 0 || jong === 8) ? "로" : "으로";
         return "";
       }
@@ -2902,28 +2930,32 @@
         return findCandidates(word, next, coachRule).length;
       }
 
-      // 추천 단어 한 줄 이유
+      // 추천 단어 한 줄 이유 (유리/중립/불리 판정 포함)
       function coachRecWhy(r, isGuelLike) {
         const opp = r.actualOpp !== undefined ? r.actualOpp : r.opp;
+        const prefix = r.adv && r.adv.label ? r.adv.label + " · " : "";
         if (isGuelLike) {
           if (r.cat === "atk") {
-            if (r.sub === 1) return r.badge === "한방" ? "상대가 이을 단어 0개 — 바로 한방 승리!" : `1수 승리! 상대 후속 ${opp}개`;
-            if (r.sub === 999) return `필수 공격 — 지금 이 수가 핵심, 상대 후속 ${opp}개`;
-            return `${r.sub}수 안에 이기는 필승 공격 — 상대 후속 ${opp}개`;
+            if (r.sub === 1) return prefix + (r.badge === "한방" ? "상대가 이을 단어 0개 — 바로 한방 승리!" : `1수 승리! 상대 후속 ${opp}개`);
+            if (r.sub === 999) return prefix + `필수 공격 — 지금 이 수가 핵심, 상대 후속 ${opp}개`;
+            return prefix + `${r.sub}수 안에 이기는 필승 공격 — 상대 후속 ${opp}개`;
           }
           if (r.cat === "route") {
-            if (r.sub === 1) return `주요 루트 — 상대 후속 ${opp}개, 루트전 주도권`;
-            if (r.sub === 2) return `희귀 루트 — 상대가 모르기 쉬운 길, 상대 후속 ${opp}개`;
-            if (r.sub === 3) return `돌림 루트 — 같은 구도로 순환, 상대 후속 ${opp}개`;
-            return `루트 음절로 이어짐 — 상대 후속 ${opp}개, 상대 필승 공격 없음`;
+            if (r.adv && r.adv.why) return prefix + r.adv.why;
+            if (r.sub === 1) return prefix + `주요 루트 — 상대 후속 ${opp}개, 루트전 주도권`;
+            if (r.sub === 2) return prefix + `희귀 루트 — 상대가 모르기 쉬운 길, 상대 후속 ${opp}개`;
+            if (r.sub === 3) return prefix + `돌림 루트 — 같은 구도로 순환, 상대 후속 ${opp}개`;
+            return prefix + `루트 음절로 이어짐 — 상대 후속 ${opp}개, 상대 필승 공격 없음`;
           }
-          if (r.cat === "def") return `최장 방어 — ${r.sub}수까지 버티는 수 (상대 후속 ${opp}개)`;
-          if (r.cat === "yield") return `양보 — ${r.sub}수 안에 상대에게 필승 공격을 내주는 수`;
-          return `일반 수 — 상대 후속 ${opp}개`;
+          if (r.cat === "def") return prefix + `최장 방어 — ${r.sub}수까지 버티는 수 (상대 후속 ${opp}개)`;
+          if (r.cat === "yield") return prefix + `양보 — ${r.sub}수 안에 상대에게 필승 공격을 내주는 수`;
+          if (r.adv && r.adv.why) return prefix + r.adv.why;
+          return prefix + `일반 수 — 상대 후속 ${opp}개`;
         }
-        if (opp === 0) return "상대가 이을 단어 0개 — 한방 승리!";
-        if (opp <= 3) return `상대 후속이 ${opp}개뿐 — 강하게 압박해요`;
-        return `상대 후속 ${opp}개 — 이어가기 좋은 수`;
+        if (opp === 0) return prefix + "상대가 이을 단어 0개 — 한방 승리!";
+        if (opp <= 3) return prefix + `상대 후속이 ${opp}개뿐 — 강하게 압박해요`;
+        if (r.adv && r.adv.why) return prefix + r.adv.why;
+        return prefix + `상대 후속 ${opp}개 — 이어가기 좋은 수`;
       }
 
       // 양보(함정) 경고 한 줄
@@ -2945,7 +2977,174 @@
         return `⚠️ 함정 주의: 양보 단어가 ${cntText} 있어요. 끝음절이 ${parts.join(" 또는 ")}인 단어를 내면 AI가 ${minLose}수 안에 필승 공격을 걸 수 있으니 피하세요.`;
       }
 
-      // AI가 낸 단어 뒤 '내 다음 수' 분석: 추천 Top 4 + 함정 경고 + 판세 요약
+      // ---- 🧭 루트 유불리 판정 (유리 / 중립 / 불리) ----
+      //  · 구엜룰·노룰: classifyDictWord(한방·공격·루트·양보·패배) + 내 단어가 남기는 끝음절의 위협
+      //    (hasQuickAttackWin · oppMinAtkDepth · oppReplyPressure) + 중립 루트 음절 여부로 빠르게 판정한다.
+      //    무거운 df-pn 탐색 없이, 이번 분석에서 이미 나온 단어를 뺀 음절 단위 통계만 쓴다.
+      //  · 앞말잇기·쿵따룰: 규칙별 상대 후속 수(aiReplyCountForWord)만으로 판정한다.
+      //    (0개 = 한방 유리, 1~5개 = 압박 유리, 그 이상 = 중립)
+      const COACH_ADV_RANK = { good: 0, mid: 1, bad: 2 };
+      const COACH_ADV_LABEL = { good: "유리", mid: "중립", bad: "불리" };
+      const COACH_PRESS_SAFE_MAX = 5;   // 상대의 '안전한 응수' 갈래가 이 값 이하이면 압박 루트(유리)
+      const COACH_PRESS_OPP_MAX = 60;   // 상대가 이을 수 있는 단어(oppCount)가 이 값 이하이면 좁아지는 수(유리)
+      const COACH_EMPTY_SET = new Set();
+
+      // 상대 응수 한 단어가 다음 차례(AI)의 즉시 공격(필수 공격·깊이 2 이하)으로 이어지는지
+      function coachReplyIsTrap(word) {
+        const end = word[word.length - 1];
+        const ea = getDueum(end);
+        if (aiHasTableEntry(IKKI_MUST_ATTACK, end)) return true;
+        if (ea && aiHasTableEntry(IKKI_MUST_ATTACK, ea)) return true;
+        return getAttackDepth(end) <= 2;
+      }
+
+      // 끝음절(두음법칙 포함)로 이어지는 응수 통계 — 기본 상태(이미 나온 단어 없음)
+      const COACH_SYL_REPLY_STATS = Object.create(null);
+      function coachSyllableReplyStats(syl) {
+        if (COACH_SYL_REPLY_STATS[syl]) return COACH_SYL_REPLY_STATS[syl];
+        let total = 0, trap = 0;
+        const chars = aiOpeningChars(syl);
+        for (let ci = 0; ci < chars.length; ci++) {
+          const arr = BY_FIRST[chars[ci]] || [];
+          for (let i = 0; i < arr.length; i++) {
+            total++;
+            if (coachReplyIsTrap(arr[i])) trap++;
+          }
+        }
+        const res = { total: total, trap: trap, safe: total - trap };
+        COACH_SYL_REPLY_STATS[syl] = res;
+        return res;
+      }
+
+      // 구엜룰 중급·고수 AI 오프닝의 '중립 루트 음절' 기준과 같다:
+      //  공격·필수공격·방어 음절이 아니고, 루트·희귀루트 음절이며, df-pn 필승 증명 음절이 아니고,
+      //  이어지는 단어 ≥ 10 · 안전한 응수 ≥ 10.
+      const COACH_NEUTRAL_STATS = Object.create(null);
+      function coachNeutralRootSylStats(syl) {
+        if (COACH_NEUTRAL_STATS[syl] !== undefined) return COACH_NEUTRAL_STATS[syl];
+        let res = null;
+        if (!AI_NEUTRAL_PROVEN_WIN_SYLS.has(syl) &&
+            !aiHasTableEntry(IKKI_ATTACK, syl) &&
+            !aiHasTableEntry(IKKI_MUST_ATTACK, syl) &&
+            !aiHasTableEntry(IKKI_DEFENSE, syl) &&
+            (aiHasTableEntry(IKKI_ROUTE, syl) || aiHasTableEntry(IKKI_RARE_ROUTE, syl))) {
+          const st = coachSyllableReplyStats(syl);
+          if (st.total >= AI_OPENING_MIN_REPLIES.guel && st.safe >= AI_OPENING_MIN_SAFE) res = st;
+        }
+        COACH_NEUTRAL_STATS[syl] = res;
+        return res;
+      }
+
+      // 중립 루트 음절 전체 목록 (구엜룰 기준 23개)
+      let COACH_NEUTRAL_SYLS = null;
+      function coachNeutralRootSylList() {
+        if (COACH_NEUTRAL_SYLS) return COACH_NEUTRAL_SYLS;
+        const list = [];
+        const seen = Object.create(null);
+        const keys = Object.keys(IKKI_ROUTE).concat(Object.keys(IKKI_RARE_ROUTE));
+        for (let i = 0; i < keys.length; i++) {
+          const s = keys[i];
+          if (seen[s]) continue;
+          seen[s] = true;
+          if (coachNeutralRootSylStats(s)) list.push(s);
+        }
+        COACH_NEUTRAL_SYLS = list;
+        return list;
+      }
+
+      // 단어의 끝음절(두음법칙 포함) 중 중립 루트 음절이면 그 음절, 아니면 null
+      function coachNeutralRootForWord(w) {
+        const chars = aiOpeningChars(w[w.length - 1]);
+        for (let i = 0; i < chars.length; i++) {
+          if (coachNeutralRootSylStats(chars[i])) return chars[i];
+        }
+        return null;
+      }
+
+      // 단어 w 하나가 루트 안에서 유리 / 중립 / 불리 중 어디인지 판정: { key, label, why }
+      //  · cache(선택): 같은 분석 호출 안에서 끝음절별 상대 위협 통계를 재사용하기 위한 객체
+      function coachJudgeWord(w, usedSet, cache) {
+        const rule = coachRule;
+        const isGuelLike = (rule === "guel" || rule === "norule");
+        if (!isGuelLike) {
+          const opp = aiReplyCountForWord(w, rule);
+          if (opp === 0) return { key: "good", label: COACH_ADV_LABEL.good, why: "한방 — 상대가 이을 단어가 0개" };
+          if (opp <= COACH_PRESS_SAFE_MAX) return { key: "good", label: COACH_ADV_LABEL.good, why: `상대 후속이 ${opp}개뿐인 압박 수` };
+          return { key: "mid", label: COACH_ADV_LABEL.mid, why: `상대 후속 ${opp}개 — 팽팽하게 이어지는 수` };
+        }
+        const info = classifyDictWord(w);
+        if (info.cat === "atk") {
+          if (info.sub === 1) return { key: "good", label: COACH_ADV_LABEL.good, why: info.badge === "한방" ? "한방 — 상대가 이을 단어 0개로 바로 승리" : "1수 승리 공격 — 바로 이기는 수" };
+          if (info.sub === 999) return { key: "good", label: COACH_ADV_LABEL.good, why: "필수 공격 — 이 수가 바로 승리를 잡는 수" };
+          return { key: "good", label: COACH_ADV_LABEL.good, why: `${info.sub}수 안에 이기는 필승 공격` };
+        }
+        if (info.cat === "yield") return { key: "bad", label: COACH_ADV_LABEL.bad, why: `양보 — 내면 상대가 ${info.sub}수 안에 필승 공격` };
+        if (info.cat === "def") return { key: "bad", label: COACH_ADV_LABEL.bad, why: `패배(방어) — ${info.sub}수 안에 상대 필승 공격에 무너짐` };
+        const dest = w[w.length - 1];
+        if (AI_NEUTRAL_PROVEN_WIN_SYLS.has(dest)) {
+          return { key: "bad", label: COACH_ADV_LABEL.bad, why: `상대 필승 증명된 루트 음절 '${dest}' — df-pn으로 다음 차례 승리가 증명된 자리` };
+        }
+        const u = usedSet || COACH_EMPTY_SET;
+        let dst = cache ? cache[dest] : null;
+        if (!dst) {
+          dst = { pr: oppReplyPressure(dest, u), oq: hasQuickAttackWin(dest, u) };
+          if (cache) cache[dest] = dst;
+        }
+        if (dst.oq) {
+          const d = oppMinAtkDepth(dest);
+          const how = d === Infinity ? "필수 공격" : `${d}수`;
+          return { key: "bad", label: COACH_ADV_LABEL.bad, why: `상대 즉시 공격 열림 — 끝음절 '${dest}'에서 상대가 ${how} 승리 공격` };
+        }
+        const pr = dst.pr;
+        if (pr.safe === 0) {
+          return { key: "good", label: COACH_ADV_LABEL.good, why: `고갈 몰아넣기 — 상대 응수 ${pr.dests}갈래가 모두 내 즉시 공격으로 이어짐` };
+        }
+        const neu = coachNeutralRootSylStats(dest);
+        if (neu) {
+          return { key: "mid", label: COACH_ADV_LABEL.mid, why: `중립 루트 '${dest}'${coachJosa(dest, "으로")} 이어짐 — 이어질 단어 ${neu.total}개(안전 응수 ${neu.safe}개), 서로 즉시 필승 없음` };
+        }
+        if (pr.safe <= COACH_PRESS_SAFE_MAX) {
+          const whyText = pr.dests <= 1
+            ? `압박 루트 — 끝음절 '${dest}'에서 상대 응수 갈래가 1개로 좁아짐`
+            : `압박 루트 — 끝음절 '${dest}'에서 상대 갈래 ${pr.dests}개 중 안전한 갈래가 ${pr.safe}개뿐`;
+          return { key: "good", label: COACH_ADV_LABEL.good, why: whyText };
+        }
+        const oc = oppCountFor(dest);
+        if (oc <= COACH_PRESS_OPP_MAX) {
+          return { key: "good", label: COACH_ADV_LABEL.good, why: `압박 루트 — 끝음절 '${dest}'${coachJosa(dest, "으로")} 상대가 이을 단어가 ${oc}개뿐(갈래 ${pr.dests}개)` };
+        }
+        return { key: "mid", label: COACH_ADV_LABEL.mid, why: `루트 '${dest}'${coachJosa(dest, "으로")} 이어짐 — 상대 갈래 ${pr.dests}개 중 안전 ${pr.safe}개, 즉시 필승 없음` };
+      }
+
+      // 후보들의 유불리 분포 요약: 루트/돌림 후보가 있으면 그것들만, 없으면 전체 후보를 센다.
+      function coachAdvDistribution(recsAll, routeCount) {
+        const scope = routeCount > 0 ? "route" : "all";
+        const buckets = { good: [], mid: [], bad: [] };
+        let poolTotal = 0;
+        for (let i = 0; i < recsAll.length; i++) {
+          const r = recsAll[i];
+          if (!r || !r.adv) continue;
+          if (scope === "route" && r.cat !== "route") continue;
+          poolTotal++;
+          buckets[r.adv.key].push(r);
+        }
+        const cmpWord = (a, b) => (a.w < b.w ? -1 : (a.w > b.w ? 1 : 0));
+        const examples = { good: [], mid: [], bad: [] };
+        const keys = ["good", "mid", "bad"];
+        for (let k = 0; k < keys.length; k++) {
+          const arr = buckets[keys[k]].slice().sort((a, b) => (a.sub - b.sub) || (a.opp - b.opp) || cmpWord(a, b));
+          const picks = [];
+          for (let i = 0; i < arr.length && picks.length < 3; i++) picks.push(arr[i].w);
+          examples[keys[k]] = picks;
+        }
+        return {
+          scope: scope, total: poolTotal,
+          good: buckets.good.length, mid: buckets.mid.length, bad: buckets.bad.length,
+          examples: examples
+        };
+      }
+
+      // AI가 낸 단어 뒤 '내 다음 수' 분석: 추천 Top 4 + 함정 경고 + 판세 요약 + 루트 유불리 분포
       function coachAnalyzeNext(prevWord, usedSet) {
         const rule = coachRule;
         const isGuelLike = (rule === "guel" || rule === "norule");
@@ -2954,20 +3153,22 @@
         const ti = coachTargetInfo(prevWord);
         if (total === 0) {
           return {
-            total: 0, recs: [], warning: "", emptyMsg: `'${ti.syl}'에서 이을 수 있는 단어가 없어요.`,
+            total: 0, recs: [], warning: "", emptyMsg: `'${ti.syl}'에서 이을 수 있는 단어가 없어요.`, advDist: null,
             verdict: { key: "bad", cls: "bad", label: "수세(막힘)", line: `이어지는 ${rule === "front" ? "첫 글자" : "끝음절"} '${ti.syl}'에서 이을 수 있는 단어가 없어요. AI의 한방에 막혔어요!` }
           };
         }
         const recsAll = new Array(total);
         if (isGuelLike) {
           const counts = { atk: 0, route: 0, yield: 0, def: 0, norm: 0 };
+          const destCache = Object.create(null); // 이번 분석의 usedSet 기준 끝음절 위협 통계 캐시
           for (let i = 0; i < total; i++) {
             const w = cands[i];
             const info = classifyDictWord(w);
             counts[info.cat] = (counts[info.cat] || 0) + 1;
-            recsAll[i] = { w, info, cat: info.cat, sub: info.sub, badge: info.badge, opp: oppCountFor(w[w.length - 1]) };
+            recsAll[i] = { w, info, cat: info.cat, sub: info.sub, badge: info.badge, opp: oppCountFor(w[w.length - 1]), adv: coachJudgeWord(w, usedSet, destCache) };
           }
           const cmpWord = (a, b) => (a.w < b.w ? -1 : (a.w > b.w ? 1 : 0));
+          const cmpAdv = (a, b) => (COACH_ADV_RANK[a.adv.key] - COACH_ADV_RANK[b.adv.key]);
           const atk = recsAll.filter((r) => r.cat === "atk");
           const route = recsAll.filter((r) => r.cat === "route");
           const def = recsAll.filter((r) => r.cat === "def");
@@ -2978,13 +3179,14 @@
             atk.sort((a, b) => (a.sub - b.sub) || (a.opp - b.opp) || cmpWord(a, b));
             list = atk.slice(0, 4);
           } else if (route.length > 0) {
-            route.sort((a, b) => (a.sub - b.sub) || (a.opp - b.opp) || cmpWord(a, b));
+            // 유리 → 중립 → 불리 순, 같은 판정 안에서는 루트 종류(주요→희귀→돌림→루트)·상대 후속 순
+            route.sort((a, b) => cmpAdv(a, b) || (a.sub - b.sub) || (a.opp - b.opp) || cmpWord(a, b));
             list = route.slice(0, 4);
           } else if (def.length > 0) {
             def.sort((a, b) => (b.sub - a.sub) || (a.opp - b.opp) || cmpWord(a, b));
             list = def.slice(0, 4);
           } else if (norm.length > 0) {
-            norm.sort((a, b) => (a.opp - b.opp) || cmpWord(a, b));
+            norm.sort((a, b) => cmpAdv(a, b) || (a.opp - b.opp) || cmpWord(a, b));
             list = norm.slice(0, 4);
           } else if (yld.length > 0) {
             yld.sort((a, b) => (b.sub - a.sub) || (a.opp - b.opp) || cmpWord(a, b));
@@ -3014,11 +3216,16 @@
           return {
             total, counts, recs: list, mode: verdictKey,
             warning: coachYieldWarning(yld),
+            advDist: coachAdvDistribution(recsAll, route.length),
             verdict: { key: verdictKey, cls: verdictKey === "good" ? "good" : (verdictKey === "bad" ? "bad" : "even"), label: verdictLabel, line: verdictLine }
           };
         }
         // 노룰 외 룰(앞말잇기·쿵따룰): 현재 룰에서 가능한 다음 수와 상대 후속 개수 기준으로 추천
-        const sorted = recsAll.slice().sort((a, b) => (a.opp - b.opp) || (a.w < b.w ? -1 : (a.w > b.w ? 1 : 0)));
+        for (let i = 0; i < total; i++) {
+          const w = cands[i];
+          recsAll[i] = { w, info: null, cat: null, sub: 0, badge: "", opp: aiReplyCountForWord(w, rule), adv: coachJudgeWord(w) };
+        }
+        const sorted = recsAll.slice().sort((a, b) => (COACH_ADV_RANK[a.adv.key] - COACH_ADV_RANK[b.adv.key]) || (a.opp - b.opp) || (a.w < b.w ? -1 : (a.w > b.w ? 1 : 0)));
         let list;
         let verdictKey = "even";
         let verdictLabel = "팽팽(후속 싸움)";
@@ -3039,6 +3246,7 @@
         }
         return {
           total, counts: null, recs: list, mode: verdictKey, warning: "", emptyMsg: "",
+          advDist: coachAdvDistribution(recsAll, 0),
           verdict: { key: verdictKey, cls: verdictKey === "good" ? "good" : "even", label: verdictLabel, line: verdictLine }
         };
       }
@@ -3137,17 +3345,102 @@
         };
       }
 
+      // AI 선공(후공 수련) 첫 수 해설: 왜 그 단어로 선공을 열었는지 + 끝음절 실제 통계
+      function buildCoachOpeningReport(aiWord, result, usedAfter) {
+        const rule = coachRule;
+        const isGuelLike = (rule === "guel" || rule === "norule");
+        const dest = aiWord[aiWord.length - 1];
+        const replyList = findCandidates(aiWord, usedAfter, rule);
+        const total = replyList.length;
+        let trap = 0;
+        if (isGuelLike) {
+          for (let i = 0; i < total; i++) if (coachReplyIsTrap(replyList[i])) trap++;
+        }
+        const safe = total - trap;
+        const note = result.note || "";
+        const rootSyl = isGuelLike ? coachNeutralRootForWord(aiWord) : null;
+        const nSyls = coachNeutralRootSylList().length;
+        const facts = [];
+        facts.push({ text: `AI 선택: ${aiWord}`, cls: "good" });
+        let reasonText = "";
+        if (rule === "guel" && rootSyl) {
+          reasonText = `구엜룰 ${coachBotName()}은 선공 첫 턴 한방단어 매너 금지 규칙 아래에서 오프닝을 골라요. 공격 음절을 주면 플레이어인 내가 첫 수부터 한방을 칠 수 있고, 방어·돌림 함정 음절(유도단어)을 주면 AI가 일방적으로 끝내 버리기 때문에, AI는 그 사이의 중립 루트 ${nSyls}개 음절 중 하나를 골라 승부를 예측하기 힘든 루트 전투로 들어가요. '${aiWord}'의 끝음절 '${rootSyl}'${coachJosa(rootSyl, "이")} 그중 하나로, 이어지는 단어 ${total}개 중 안전한 응수 ${safe}개, 함정/즉시 공격 응수 ${trap}개이고 플레이어 쪽 필승 승리는 df-pn으로 증명되지 않아 어느 쪽도 즉시 끝나지 않아요.`;
+          facts.push({ text: `중립 루트 '${rootSyl}' · ${nSyls}개 음절 중 하나`, cls: "route" });
+          facts.push({ text: `이어지는 단어 ${total}개`, cls: "" });
+          facts.push({ text: `안전한 응수 ${safe}개`, cls: "good" });
+          facts.push({ text: `함정·즉시 공격 응수 ${trap}개`, cls: "warn" });
+          facts.push({ text: "플레이어 필승 미증명", cls: "route" });
+        } else if (isGuelLike) {
+          const ruleName = rule === "norule" ? "노룰" : "구엜룰";
+          const atkDepth = oppMinAtkDepth(dest);
+          const atkNote = atkDepth < Infinity
+            ? ` 다만 끝음절 '${dest}'${coachJosa(dest, "이")} 공격 표에 있는 자리라 내가 바로 공격을 노려볼 수 있어요.`
+            : "";
+          reasonText = `${ruleName} ${coachBotName()}은 방어·루트·희귀루트·돌림 함정 끝음절과 공격·방어·루트·돌림·필수공격 단어를 피하고, 첫 턴 한방 매너 금지 아래에서 내가 이을 단어가 충분(≥10개)하고 그중 AI 즉시 공격으로 이어지지 않는 안전한 응수도 충분(≥10개)한 평범한 시작 단어 중 하나를 무작위로 골라 선공을 열어요. '${aiWord}'의 끝음절 '${dest}'${coachJosa(dest, "으로")} 이어지는 내 응수는 ${total}개이고, 그중 안전한 응수 ${safe}개, 함정/즉시 공격 응수 ${trap}개예요.${atkNote}`;
+          facts.push({ text: `끝음절 '${dest}' · 내 후속 ${total}개`, cls: "" });
+          facts.push({ text: `안전한 응수 ${safe}개`, cls: "good" });
+          facts.push({ text: `함정·즉시 공격 응수 ${trap}개`, cls: "warn" });
+          if (atkDepth < Infinity) facts.push({ text: `공격 음절 '${dest}' — 내 공격 기회`, cls: "good" });
+        } else if (rule === "front") {
+          reasonText = `앞말잇기에서는 이전 단어의 첫 글자로 끝나는 단어를 이어야 해요. AI는 '${aiWord[0]}'${coachJosa(aiWord[0], "으로")} 끝나는 단어로 받아칠 수 있도록 첫 글자가 '${aiWord[0]}'인 단어를 골랐어요. '${aiWord}' 다음에 내가 이을 수 있는 단어는 '${aiWord[0]}'${coachJosa(aiWord[0], "으로")} 끝나는 단어 ${total}개이고, 첫 턴 한방 매너 금지 때문에 이을 단어가 0개인 한방은 피했어요.`;
+          facts.push({ text: `첫 글자 '${aiWord[0]}' · 내 후속 ${total}개`, cls: "" });
+          facts.push({ text: "첫 턴 한방 금지", cls: "route" });
+        } else if (rule === "kungtta") {
+          reasonText = `쿵따룰은 3글자 단어만 이어 가요. AI는 끝음절 '${dest}'${coachJosa(dest, "으로")} 이어지는 3글자 단어가 ${total}개 있는 3글자 시작 단어 '${aiWord}'${coachJosa(aiWord, "으로")} 선공을 열었어요. 첫 턴 한방 매너 금지 때문에 내가 이을 3글자 단어가 0개인 한방은 피했어요.`;
+          facts.push({ text: `끝음절 '${dest}' · 내 3글자 후속 ${total}개`, cls: "" });
+          facts.push({ text: "첫 턴 한방 금지", cls: "route" });
+        } else {
+          reasonText = `규칙에 맞는 안전한 시작 후보를 찾지 못해 규칙에 맞는 단어 중에서 '${aiWord}'${coachJosa(aiWord, "을")} 골랐어요 (${note || "랜덤 시작"}).`;
+          facts.push({ text: `끝음절 '${dest}' · 내 후속 ${total}개`, cls: "" });
+        }
+        const next = coachAnalyzeNext(aiWord, usedAfter);
+        return {
+          rule, diff: coachDiff, botName: coachBotName(), userWord: "", aiWord, aiNote: note,
+          reasonText, facts, next, isOpening: true
+        };
+      }
+
+      function coachAdvTag(key) {
+        return '<span class="coach-adv ' + key + '">' + COACH_ADV_LABEL[key] + '</span>';
+      }
+
+      function coachDistBodyHtml(next) {
+        const d = next.advDist;
+        if (!d || d.total === 0) return "";
+        const scopeLabel = d.scope === "route" ? "루트/돌림 후보" : "후보 전체";
+        let html = '<div class="coach-dist">';
+        html += '<div class="coach-dist-sum">' + scopeLabel + ' 중 ' +
+          '<b class="adv-good">유리 ' + d.good + '개</b> · ' +
+          '<b class="adv-mid">중립 ' + d.mid + '개</b> · ' +
+          '<b class="adv-bad">불리 ' + d.bad + '개</b></div>';
+        const keys = ["good", "mid", "bad"];
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          const ex = d.examples[k] || [];
+          if (ex.length === 0) continue;
+          html += '<div class="coach-dist-row">' + coachAdvTag(k) +
+            '<span class="coach-dist-words">' + ex.map(function (x) { return escapeDictHtml(x); }).join(" · ") + (d[k] > ex.length ? " 등" : "") + '</span></div>';
+        }
+        html += '</div>';
+        return html;
+      }
+
       function coachReportHtml(entry, isLatest) {
         const rep = entry.report;
         const v = rep.next.verdict;
         let html = "";
+        const headLabel = rep.isOpening
+          ? ("AI 선공 · " + escapeDictHtml(rep.botName) + " 첫 수 해설")
+          : (entry.turnNo + '수째 · ' + escapeDictHtml(rep.botName) + ' 응수 해설');
         html += '<div class="coach-card-head">' +
-          '<div class="coach-turn-label">' + (isLatest ? "🎓 " : "🔁 ") + entry.turnNo + '수째 · ' + escapeDictHtml(rep.botName) + ' 응수 해설' + (isLatest ? "" : " (복기 중)") + '</div>' +
+          '<div class="coach-turn-label">' + (isLatest ? "🎓 " : "🔁 ") + headLabel + (isLatest ? "" : " (복기 중)") + '</div>' +
           (!isLatest ? '<button class="coach-latest-btn" type="button" data-coach-latest="1">최신 해설 보기</button>' : '') +
           '</div>';
         html += '<div class="coach-verdict ' + v.cls + '"><span>📋 판세: <b>' + escapeDictHtml(v.label) + '</b></span><span>' + escapeDictHtml(v.line) + '</span></div>';
         html += '<div class="coach-sec">' +
-          '<div class="coach-sec-title">🤖 AI가 <b>' + escapeDictHtml(rep.aiWord) + '</b>' + coachJosa(rep.aiWord, "을") + ' 고른 이유</div>' +
+          '<div class="coach-sec-title">' + (rep.isOpening
+            ? ('🤖 AI가 <b>' + escapeDictHtml(rep.aiWord) + '</b>' + coachJosa(rep.aiWord, "으로") + ' 선공을 연 이유')
+            : ('🤖 AI가 <b>' + escapeDictHtml(rep.aiWord) + '</b>' + coachJosa(rep.aiWord, "을") + ' 고른 이유')) + '</div>' +
           '<div class="coach-reason">' + escapeDictHtml(rep.reasonText) + '</div>' +
           '<div class="coach-facts">' + rep.facts.map((f) => '<span class="coach-fact ' + f.cls + '">' + escapeDictHtml(f.text) + '</span>').join("") + '</div>' +
           '</div>';
@@ -3159,10 +3452,12 @@
             const r = next.recs[i];
             const meta = r.info ? CAT_META[r.info.cat] : null;
             const badgeCls = meta ? ("dict-badge " + meta.badge) : "dict-badge dict-badge-norm";
+            const advKey = r.adv && r.adv.key ? r.adv.key : null;
             html += '<button class="coach-rec" type="button" data-word="' + escapeDictHtml(r.w) + '"' + (isLatest ? "" : " disabled") + '>' +
               '<span class="coach-rec-rank">' + (i + 1) + '</span>' +
               '<span class="coach-rec-main">' +
               '<span class="coach-rec-top"><span class="coach-rec-word">' + escapeDictHtml(r.w) + '</span>' +
+              (advKey ? coachAdvTag(advKey) : '') +
               '<span class="' + badgeCls + '">' + escapeDictHtml(r.badge || "추천") + '</span></span>' +
               '<span class="coach-rec-why">' + escapeDictHtml(r.why) + '</span>' +
               '</span>' +
@@ -3175,6 +3470,10 @@
         }
         if (next.warning) html += '<div class="coach-warn">' + escapeDictHtml(next.warning) + '</div>';
         html += '</div>';
+        const distHtml = coachDistBodyHtml(next);
+        if (distHtml) {
+          html += '<div class="coach-sec coach-dist-sec"><div class="coach-sec-title">🔀 루트 판세 분석 — 유리·중립·불리</div>' + distHtml + '</div>';
+        }
         return html;
       }
 
@@ -3197,11 +3496,17 @@
         coachInput.placeholder = coachRule === "kungtta" ? "3글자 한글 단어를 입력하세요" : "단어를 입력하세요 (2글자 이상)";
         if (coachChain.length === 0) {
           coachNextChar.textContent = coachRule === "kungtta" ? "3자" : "자";
-          coachPromptText.textContent = coachRule === "kungtta" ? "3글자 단어로 수련을 시작하세요!" : "연습할 첫 단어를 입력하세요!";
-          coachPromptSub.textContent = coachRule === "front"
-            ? "이전 단어의 첫 글자로 끝나는 단어를 잇는 룰이에요"
-            : `${coachBotName()}이 응수하면 코치가 선택 이유와 유리한 다음 수를 해설해 줘요`;
-          coachEmpty.textContent = "🎓 첫 단어를 입력하면 " + coachBotName() + "이 응수하고, 바로 아래에 코치 해설이 펼쳐져요!";
+          if (coachTurn === "ai") {
+            coachPromptText.textContent = `${coachBotName()}이 선공 첫 단어를 고르는 중...`;
+            coachPromptSub.textContent = "후공 (AI 먼저) · 곧 내 차례가 돼요";
+            coachEmpty.textContent = "🤖 " + coachBotName() + "이 선공 첫 단어를 고르는 중이에요...";
+          } else {
+            coachPromptText.textContent = coachRule === "kungtta" ? "3글자 단어로 수련을 시작하세요!" : "연습할 첫 단어를 입력하세요!";
+            coachPromptSub.textContent = coachRule === "front"
+              ? "이전 단어의 첫 글자로 끝나는 단어를 잇는 룰이에요"
+              : `${coachBotName()}이 응수하면 코치가 선택 이유와 유리한 다음 수를 해설해 줘요`;
+            coachEmpty.textContent = "🎓 첫 단어를 입력하면 " + coachBotName() + "이 응수하고, 바로 아래에 코치 해설이 펼쳐져요!";
+          }
         } else {
           const prevWord = coachChain[coachChain.length - 1].word;
           const ti = coachTargetInfo(prevWord);
@@ -3224,10 +3529,59 @@
         renderCoachCard();
       }
 
+      // 후공(AI 먼저) 오프닝: pickAiOpeningWord는 전역 aiRule·aiDiff를 쓰므로 수련 설정으로 잠시 바꿔 호출하고 반드시 되돌린다.
+      function coachPickOpening() {
+        const savedRule = aiRule;
+        const savedDiff = aiDiff;
+        let result = null;
+        aiRule = coachRule;
+        aiDiff = coachDiff;
+        try {
+          result = pickAiOpeningWord();
+        } finally {
+          aiRule = savedRule;
+          aiDiff = savedDiff;
+        }
+        return result;
+      }
+
+      // 후공(AI 먼저): AI가 첫 단어를 고르고(첫 턴 한방단어 금지·중립 루트 오프닝 로직 재사용) 선공 해설을 띄운다.
+      function coachStartOpening(seq) {
+        if (seq !== coachSeq) return;
+        coachTurn = "ai";
+        refreshCoachUI();
+        setTimeout(() => {
+          if (seq !== coachSeq || coachTurn !== "ai" || coachChain.length > 0) return;
+          const result = coachPickOpening();
+          if (seq !== coachSeq || coachTurn !== "ai" || coachChain.length > 0) return;
+          if (!result) {
+            coachTurn = "me";
+            coachFeedback.className = "feedback-msg";
+            coachFeedback.textContent = "규칙에 맞는 첫 단어를 찾지 못해 내가 먼저 시작해요.";
+            refreshCoachUI();
+            if (currentMode === "coach") coachInput.focus();
+            return;
+          }
+          const chosen = result.word;
+          coachChain.push({ word: chosen, who: "ai", name: coachBotName(), dueum: false });
+          const usedAfter = new Set([chosen]);
+          const report = buildCoachOpeningReport(chosen, result, usedAfter);
+          coachHistory.push({ turnNo: 0, userWord: "", aiWord: chosen, aiChainIdx: 0, report });
+          coachViewIdx = -1;
+          coachTurn = "me";
+          coachFeedback.className = "feedback-msg ok";
+          coachFeedback.textContent = `${coachBotName()}: ${result.note || ""}`.trim();
+          refreshCoachUI();
+          if (currentMode === "coach") coachInput.focus();
+          try { if (coachBox.scrollIntoView) coachBox.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (_) {}
+        }, 420);
+      }
+
       function resetCoachSession() {
         coachSeq++;
+        const seq = coachSeq;
         coachChain = [];
-        coachTurn = "me";
+        coachTurn = coachStartTurn === "ai" ? "ai" : "me";
         coachHistory = [];
         coachViewIdx = -1;
         coachInput.value = "";
@@ -3236,7 +3590,11 @@
         coachFeedback.className = "feedback-msg";
         coachFeedback.textContent = "";
         refreshCoachUI();
-        if (currentMode === "coach") coachInput.focus();
+        if (coachStartTurn === "ai") {
+          coachStartOpening(seq);
+        } else if (currentMode === "coach") {
+          coachInput.focus();
+        }
       }
 
       function coachPlayWord(word) {
@@ -3328,7 +3686,14 @@
       }
 
       // 한 수 무르기: 내 직전 단어(+ AI 응수)를 되돌리고 다시 내 차례로 만든다.
+      //  · 후공(AI 먼저)에서 AI 첫 수만 남았거나 0수일 때는 판을 되돌리고 AI가 새 선공을 다시 고른다(재시도).
       function undoCoachMove() {
+        if (coachStartTurn === "ai" && (coachChain.length === 0 || (coachChain.length === 1 && coachChain[0].who === "ai"))) {
+          resetCoachSession();
+          coachFeedback.className = "feedback-msg ok";
+          coachFeedback.textContent = "↩ AI 선공을 되돌렸어요. 새 오프닝으로 다시 도전해 보세요!";
+          return;
+        }
         if (coachChain.length === 0) return;
         coachSeq++; // 대기 중인 AI 응수 취소
         if (coachChain[coachChain.length - 1].who === "ai") {
@@ -3369,6 +3734,15 @@
         if (!btn) return;
         coachDiff = btn.dataset.diff;
         document.querySelectorAll("#coachDiffGroup .chip").forEach((c) => c.classList.remove("active"));
+        btn.classList.add("active");
+        resetCoachSession();
+      });
+      // 선공(나 먼저) / 후공(AI 먼저): 선택하면 새 수련을 시작한다(후공이면 AI가 바로 선공 첫 수를 둔다).
+      document.getElementById("coachTurnGroup").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-turn]");
+        if (!btn) return;
+        coachStartTurn = btn.dataset.turn === "ai" ? "ai" : "me";
+        document.querySelectorAll("#coachTurnGroup .chip").forEach((c) => c.classList.remove("active"));
         btn.classList.add("active");
         resetCoachSession();
       });
@@ -5001,9 +5375,10 @@
           return {
             chain: coachChain.map(function (x) { return { word: x.word, who: x.who }; }),
             turn: coachTurn, rule: coachRule, diff: coachDiff, botName: coachBotName(),
+            startTurn: coachStartTurn,
             viewIdx: coachViewIdx,
             history: coachHistory.map(function (h) {
-              return { turnNo: h.turnNo, userWord: h.userWord, aiWord: h.aiWord, aiChainIdx: h.aiChainIdx, reason: h.report.reasonText, facts: h.report.facts, next: h.report.next };
+              return { turnNo: h.turnNo, userWord: h.userWord, aiWord: h.aiWord, aiChainIdx: h.aiChainIdx, isOpening: !!h.report.isOpening, reason: h.report.reasonText, facts: h.report.facts, next: h.report.next };
             })
           };
         },
@@ -5032,7 +5407,14 @@
           if (rule) coachRule = rule;
           try { return coachAnalyzeNext(prevWord, new Set(usedArr || [])); }
           finally { coachRule = saved; }
-        }
+        },
+        judge: function (word, usedArr, rule) {
+          const saved = coachRule;
+          if (rule) coachRule = rule;
+          try { return coachJudgeWord(word, new Set(usedArr || [])); }
+          finally { coachRule = saved; }
+        },
+        neutralSyls: function () { return coachNeutralRootSylList().slice(); }
       };
 
       refreshCoachUI();
