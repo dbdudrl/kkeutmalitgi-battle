@@ -2124,7 +2124,7 @@
         adjOff: null, adjWid: null, adjDest: null,
         wordStr: [], wordId: Object.create(null), widCount: 0,
         widNodes: null, widDestNode: null, widDestType: null,
-        nodeType: null, nodeMustWids: null, nodeAtkWids: null, nodeQuickWids: null,
+        nodeType: null, nodeMustWids: null, nodeAtkWids: null, nodeQuickWids: null, nodeDestSyls: null,
         z1: null, z2: null, zn1: null, zn2: null,
         TT: new Map(),
         TT_MAX: 600000,
@@ -2256,6 +2256,26 @@
           nodeType[n] = (musts.length > 0 || atkW.length > 0) ? 2 : (hasDef ? 0 : 1);
         }
 
+        // 고갈 판정용: 이 음절에서 낼 수 있는 '사전 전체 단어'의 도착 음절 목록(중복 제거)
+        const nodeDestSyls = new Array(totalNodes);
+        for (let n = 0; n < totalNodes; n++) {
+          const ch = RGE.nodes[n];
+          const alt = getDueum(ch);
+          const chars = alt && alt !== ch ? [ch, alt] : [ch];
+          const seenD = Object.create(null);
+          const dests = [];
+          for (let ci = 0; ci < chars.length; ci++) {
+            const arr = BY_FIRST[chars[ci]] || [];
+            for (let i = 0; i < arr.length; i++) {
+              const d = arr[i][arr[i].length - 1];
+              if (seenD[d]) continue;
+              seenD[d] = 1;
+              dests.push(d);
+            }
+          }
+          nodeDestSyls[n] = dests;
+        }
+
         // 즉시 공격(필수 공격 · 깊이 ≤4 공격) 단어 목록: 고갈 국면에서 '상대가 버틸 수 있는가' 판정용
         const QUICK_DEPTH = 4;
         const nodeQuickWids = new Array(totalNodes);
@@ -2325,6 +2345,7 @@
         RGE.widNodes = widNodes; RGE.widDestNode = widDestNode; RGE.widDestType = widDestType;
         RGE.nodeType = nodeType; RGE.nodeMustWids = nodeMustWids; RGE.nodeAtkWids = nodeAtkWids;
         RGE.nodeQuickWids = nodeQuickWids;
+        RGE.nodeDestSyls = nodeDestSyls;
         RGE.z1 = z1; RGE.z2 = z2; RGE.zn1 = zn1; RGE.zn2 = zn2;
       }
 
@@ -2434,36 +2455,45 @@
 
       function rsMassExhaustLoss(syl) {
         const usedSet = RS.usedSet;
-        const alt = getDueum(syl);
-        const chars = alt && alt !== syl ? [syl, alt] : [syl];
-        let replies = 0;
-        for (let ci = 0; ci < chars.length; ci++) {
-          const arr = BY_FIRST[chars[ci]] || [];
-          for (let i = 0; i < arr.length; i++) {
-            const w = arr[i];
-            if (usedSet.has(w)) continue;
-            replies++;
-            const qw = rsQuickWordsFor(w[w.length - 1]);
-            let ok = false;
-            for (let k = 0; k < qw.length; k++) {
-              if (qw[k] !== w && !usedSet.has(qw[k])) { ok = true; break; }
+        const node = RGE.nodeId[syl];
+        let destList = (node !== undefined && RGE.nodeDestSyls[node]) ? RGE.nodeDestSyls[node] : null;
+        if (!destList) {
+          const alt = getDueum(syl);
+          const chars = alt && alt !== syl ? [syl, alt] : [syl];
+          const seenD = Object.create(null);
+          destList = [];
+          for (let ci = 0; ci < chars.length; ci++) {
+            const arr = BY_FIRST[chars[ci]] || [];
+            for (let i = 0; i < arr.length; i++) {
+              const d = arr[i][arr[i].length - 1];
+              if (seenD[d]) continue;
+              seenD[d] = 1;
+              destList.push(d);
             }
-            if (!ok) return { loss: false, replies: replies };
           }
         }
-        return { loss: replies > 0, replies: replies };
+        // 도착 음절마다 '상대(다음 차례)의 즉시 공격'이 남아 있는지 — 하나라도 없으면 버틸 수 있는 수가 있다.
+        for (let i = 0; i < destList.length; i++) {
+          const qw = rsQuickWordsFor(destList[i]);
+          let ok = false;
+          for (let k = 0; k < qw.length; k++) {
+            if (!usedSet.has(qw[k])) { ok = true; break; }
+          }
+          if (!ok) return { loss: false, replies: 0 };
+        }
+        return { loss: true, replies: destList.length };
       }
 
+      // 시계가 흐르는 환경: 실제 초당 국면 수에 맞춰 국면 상한을 계속 끌어올린다(단조 증가).
+      //  · 브라우저에서는 시간 예산이 진짜 기준이고, 국면 상한은 시계가 멈춘 환경(테스트)용 안전장치다.
+      //  · 15ms 이후 처음 재고, 이후 6.5만 국면마다 다시 재어 초기 JIT 워밍업 때문에 탐색이 일찍 끊기지 않게 한다.
       function rsCalibrate() {
-        if (RS.calibrated) return;
         const el = performance.now() - RS.t0;
-        if (el >= 15) {
-          RS.calibrated = true;
-          if (el > 0 && RS.nodes > 500) {
-            const est = Math.floor((RS.nodes / el) * RS.budgetMs * 1.02) + 2000;
-            if (est > RS.nodeCap) RS.nodeCap = est > RS.hardCap ? RS.hardCap : est;
-          }
-        }
+        if (el < 15) return;
+        RS.calibrated = true;
+        if (RS.nodes < 500) return;
+        const est = Math.floor((RS.nodes / el) * RS.budgetMs * 1.3) + 5000;
+        if (est > RS.nodeCap) RS.nodeCap = est > RS.hardCap ? RS.hardCap : est;
       }
 
       function rsTimeoutStop() {
@@ -2527,7 +2557,7 @@
         const INF = RS.INF;
         RS.nodes++;
         if ((RS.nodes & 255) === 0) {
-          if (!RS.calibrated) rsCalibrate();
+          if ((RS.nodes & 65535) === 0 || !RS.calibrated) rsCalibrate();
           const now = performance.now();
           if (RS.nodes >= RS.nodeCap || RS.nodes >= RS.sliceCap || now >= RS.deadline || now >= RS.sliceDeadline) {
             rsTimeoutStop();
