@@ -2159,14 +2159,16 @@
       function initRouteEngine() {
         if (RGE.ready) return;
         RGE.ready = true;
-        const tables = [IKKI_ROUTE, IKKI_RARE_ROUTE, IKKI_LOOP];
+        const tables = [IKKI_ROUTE, IKKI_RARE_ROUTE];
+        const loopTables = [IKKI_LOOP];
+        const allTables = [IKKI_ROUTE, IKKI_RARE_ROUTE, IKKI_LOOP];
         const sylSeen = Object.create(null);
         const syls = [];
         function addSyl(s) {
           if (s && !sylSeen[s]) { sylSeen[s] = 1; syls.push(s); }
         }
-        for (let ti = 0; ti < tables.length; ti++) {
-          const T = tables[ti];
+        for (let ti = 0; ti < allTables.length; ti++) {
+          const T = allTables[ti];
           for (const k in T) {
             addSyl(k);
             const ws = T[k];
@@ -2306,6 +2308,19 @@
           nodeQuickWids[n] = out;
         }
 
+        // 돌림(루프) 단어를 먼저 wid로 등록해 둔다 (그래프 간선에는 넣지 않음)
+        const loopWordList = [];
+        {
+          const seenL = Object.create(null);
+          for (const k in IKKI_LOOP) {
+            const ws = IKKI_LOOP[k] || [];
+            for (let j = 0; j < ws.length; j++) {
+              const w = ws[j];
+              if (seenL[w]) continue;
+              seenL[w] = 1; loopWordList.push(w); rgeWid(w);
+            }
+          }
+        }
         const widCount = RGE.wordStr.length;
         const widNodes = new Array(widCount);
         const widDestNode = new Int32Array(widCount);
@@ -2347,6 +2362,68 @@
         RGE.nodeQuickWids = nodeQuickWids;
         RGE.nodeDestSyls = nodeDestSyls;
         RGE.z1 = z1; RGE.z2 = z2; RGE.zn1 = zn1; RGE.zn2 = zn2;
+
+        // [동적 재분류 전파용] 역방향 인접: dest → (src, wid)
+        {
+          const revCount = new Int32Array(totalNodes);
+          for (let n = 0; n < totalNodes; n++) {
+            for (let e = adjOff[n]; e < adjOff[n + 1]; e++) revCount[adjDest[e]]++;
+          }
+          const revOff = new Int32Array(totalNodes + 1);
+          for (let i = 0; i < totalNodes; i++) revOff[i + 1] = revOff[i] + revCount[i];
+          const revNode = new Int32Array(edgeTotal), revWid = new Int32Array(edgeTotal);
+          const revCur = new Int32Array(totalNodes);
+          for (let n = 0; n < totalNodes; n++) {
+            for (let e = adjOff[n]; e < adjOff[n + 1]; e++) {
+              const d = adjDest[e];
+              const pos = revOff[d] + revCur[d]++;
+              revNode[pos] = n; revWid[pos] = adjWid[e];
+            }
+          }
+          RGE.revOff = revOff; RGE.revNode = revNode; RGE.revWid = revWid;
+        }
+
+        // [돌림(루프) 단어] 짝(되돌이) 구조:
+        //   짝이 아직 남아 있으면 서로 상쇄되어 수에서 빠지고(ikki의 돌림 쌍 제거),
+        //   짝이 모두 쓰이면 남은 돌림 단어는 이기는 수(홀수 루프 → 순환 승리)가 된다.
+        {
+          const Dclose = function (ch) { const alt = getDueum(ch); return alt && alt !== ch ? [ch, alt] : [ch]; };
+          const E = loopWordList.length;
+          const eps = [];
+          for (let i = 0; i < E; i++) {
+            const w = loopWordList[i];
+            eps.push({ wid: rgeWid(w), w: w, a: w[0], y: w[w.length - 1], partners: [] });
+          }
+          for (let i = 0; i < E; i++) {
+            const oi = eps[i];
+            const DyO = Dclose(oi.y);
+            for (let j = 0; j < E; j++) {
+              if (i === j) continue;
+              const oj = eps[j];
+              if (DyO.indexOf(oj.a) < 0) continue;
+              if (Dclose(oj.y).indexOf(oi.a) < 0) continue;
+              oi.partners.push(oj.wid);
+            }
+          }
+          const loopWids = new Int32Array(E), loopDestNode = new Int32Array(E);
+          const loopPartners = new Array(E), loopByNode = new Array(totalNodes);
+          for (let n = 0; n < totalNodes; n++) loopByNode[n] = [];
+          for (let i = 0; i < E; i++) {
+            loopWids[i] = eps[i].wid;
+            loopPartners[i] = eps[i].partners;
+            let dn = RGE.nodeId[eps[i].y];
+            if (dn === undefined) dn = rgeNode(eps[i].y);
+            loopDestNode[i] = dn;
+          }
+          for (let n = 0; n < totalNodes; n++) {
+            const chars = Dclose(RGE.nodes[n]);
+            for (let i = 0; i < E; i++) {
+              if (chars.indexOf(eps[i].a) >= 0) loopByNode[n].push(i);
+            }
+          }
+          RGE.loopWids = loopWids; RGE.loopDestNode = loopDestNode;
+          RGE.loopPartners = loopPartners; RGE.loopByNode = loopByNode;
+        }
       }
 
       // ---- 탐색 상태 (단일 스레드: 한 번에 한 탐색만 진행) ----
@@ -2368,11 +2445,11 @@
 
       function rsEnsureDepth(d) {
         while (RS.cWid.length <= d) {
-          RS.cWid.push(new Int32Array(64));
-          RS.cDest.push(new Int32Array(64));
-          RS.cPn.push(new Int32Array(64));
-          RS.cDn.push(new Int32Array(64));
-          RS.cScore.push(new Int32Array(64));
+          RS.cWid.push(new Int32Array(96));
+          RS.cDest.push(new Int32Array(96));
+          RS.cPn.push(new Int32Array(96));
+          RS.cDn.push(new Int32Array(96));
+          RS.cScore.push(new Int32Array(96));
           RS.cStamp.push(new Int32Array(RGE.nodeCount));
         }
       }
@@ -2453,6 +2530,25 @@
         return arr;
       }
 
+      // syl을 받은 쪽(다음 차례)이 '공격 단어'(승리 음절 → 패배 음절)를 하나라도 남겼는가 — 깊이 무관.
+      function rsHasAnyAttackWin(syl, usedSet) {
+        const alt = getDueum(syl);
+        const chars = alt && alt !== syl ? [syl, alt] : [syl];
+        for (let ci = 0; ci < chars.length; ci++) {
+          const c = chars[ci];
+          const mw = IKKI_MUST_ATTACK[c];
+          if (mw && !usedSet.has(mw)) return true;
+          const infos = IKKI_ATTACK[c];
+          if (infos) {
+            for (let ii = 0; ii < infos.length; ii++) {
+              const ws = infos[ii][1] || [];
+              for (let j = 0; j < ws.length; j++) if (!usedSet.has(ws[j])) return true;
+            }
+          }
+        }
+        return false;
+      }
+
       function rsMassExhaustLoss(syl) {
         const usedSet = RS.usedSet;
         const node = RGE.nodeId[syl];
@@ -2472,14 +2568,11 @@
             }
           }
         }
-        // 도착 음절마다 '상대(다음 차례)의 즉시 공격'이 남아 있는지 — 하나라도 없으면 버틸 수 있는 수가 있다.
+        // 도착 음절마다 '상대(다음 차례)의 공격 승리'가 남아 있는지 — 하나라도 없으면 버틸 수 있는 수가 있다.
+        //  [2026-12-31 3차] 깊이 4 이하 즉시 공격만 보던 것을, 공격 단어(승리 음절 → 패배 음절)가 하나라도 남아 있으면
+        //  승리로 판정하도록 넓혔다(ikki 분류의 규칙 A/B와 같은 원리: 루트 단어가 바닥난 음절은 상대 승리 음절로만 이어진다).
         for (let i = 0; i < destList.length; i++) {
-          const qw = rsQuickWordsFor(destList[i]);
-          let ok = false;
-          for (let k = 0; k < qw.length; k++) {
-            if (!usedSet.has(qw[k])) { ok = true; break; }
-          }
-          if (!ok) return { loss: false, replies: 0 };
+          if (!rsHasAnyAttackWin(destList[i], usedSet)) return { loss: false, replies: 0 };
         }
         return { loss: true, replies: destList.length };
       }
@@ -2523,7 +2616,11 @@
           if (cStamp[dest] === sid) continue;
           cStamp[dest] = sid;
           cWid[nc] = wid; cDest[nc] = dest;
-          const dt = nodeType[dest];
+          let dt = nodeType[dest];
+          if (dt !== 0) {
+            if (rsHasLoopWin(dest)) dt = 2;
+            else if (dt === 2 && !rsHasWinWord(dest)) dt = 1;
+          }
           let pn0, dn0, sc;
           if (dt === 0) { pn0 = INF; dn0 = 0; sc = -1000000; }
           else if (dt === 2) { pn0 = 0; dn0 = INF; sc = 1000000; }
@@ -2553,6 +2650,22 @@
       // df-pn (negamax 증명수): pn = 이 국면의 차례인 쪽이 이김을 증명하는 최소 리프 수,
       // dn = 짐을 증명하는 최소 리프 수. 이김 확정 pn 0 / 짐 확정 dn 0.
       // TT에 pn/dn을 저장해 다시 방문하면 임계값을 넘길 때까지 이어서 확장한다.
+      // 이 노드에 '살아 있는 돌림 승리 수'가 있는가 (짝이 모두 쓰인 돌림 단어)
+      function rsHasLoopWin(node) {
+        const lbn = RGE.loopByNode[node];
+        if (!lbn || lbn.length === 0) return false;
+        const used = RS.used, lw = RGE.loopWids, lp = RGE.loopPartners;
+        for (let li = 0; li < lbn.length; li++) {
+          const idx = lbn[li];
+          if (used[lw[idx]]) continue;
+          const ps = lp[idx];
+          let allUsed = true;
+          for (let k = 0; k < ps.length; k++) if (!used[ps[k]]) { allUsed = false; break; }
+          if (allUsed) return true;
+        }
+        return false;
+      }
+
       function rsSolve(node, depth, thPn, thDn) {
         const INF = RS.INF;
         RS.nodes++;
@@ -2568,7 +2681,7 @@
         const nt = RGE.nodeType[node];
         const key0 = rsKey();
         if (nt === 0) { rsTTStore(key0, INF, 0); RS.rPn = INF; RS.rDn = 0; return; }
-        if (nt === 2 && rsHasWinWord(node)) { rsTTStore(key0, 0, INF); RS.rPn = 0; RS.rDn = INF; return; }
+        if ((nt === 2 && rsHasWinWord(node)) || rsHasLoopWin(node)) { rsTTStore(key0, 0, INF); RS.rPn = 0; RS.rDn = INF; return; }
 
         const TT = RGE.TT, PACK = RGE.TT_PACK;
         const zn1 = RGE.zn1, zn2 = RGE.zn2, z1 = RGE.z1, z2 = RGE.z2;
@@ -2810,13 +2923,46 @@
       }
 
       // 루트 후보 목록 만들기 (기존 지표 safe/routeLeft/replyDests 재사용 + 고갈 몰아넣기 즉시 필승)
+      // 루트 국면의 합법 수 목록: 루트/희귀루트 단어(도착 음절 묶음) + 살아있는 돌림 승리 수.
+      //  (돌림 단어는 짝이 남아 있으면 ikki 규칙처럼 수에서 제외한다)
+      function rsRootMoveList(startChar, rootSet) {
+        const out = [];
+        const sn = RGE.nodeId[startChar];
+        if (sn === undefined) return out;
+        const seenD = Object.create(null);
+        for (let e = RGE.adjOff[sn]; e < RGE.adjOff[sn + 1]; e++) {
+          const w = RGE.wordStr[RGE.adjWid[e]];
+          if (rootSet.has(w)) continue;
+          const d = RGE.adjDest[e];
+          const dk = RGE.nodes[d];
+          if (seenD[dk]) continue;
+          seenD[dk] = 1;
+          out.push({ dest: dk, word: w, isLoop: false });
+        }
+        const lbn = RGE.loopByNode[sn];
+        for (let li = 0; li < lbn.length; li++) {
+          const idx = lbn[li], wid = RGE.loopWids[idx];
+          const w = RGE.wordStr[wid];
+          if (rootSet.has(w)) continue;
+          const ps = RGE.loopPartners[idx];
+          let allUsed = true;
+          for (let k = 0; k < ps.length; k++) if (!rootSet.has(RGE.wordStr[ps[k]])) { allUsed = false; break; }
+          if (!allUsed) continue;
+          out.push({ dest: RGE.wordStr[wid][RGE.wordStr[wid].length - 1], word: w, isLoop: true });
+        }
+        return out;
+      }
       function rsRootSetup(startChar, usedSet) {
         const rootSet = new Set(usedSet);
-        const rootEdges = getAvailableEdges(startChar, rootSet);
+        const rootEdges = rsRootMoveList(startChar, rootSet);
         if (rootEdges.length === 0) return { empty: true };
         const rootScored = [];
         for (let idx = 0; idx < rootEdges.length; idx++) {
           const e = rootEdges[idx];
+          if (e.isLoop) {
+            rootScored.push({ e: e, idx: idx, safe: -1, replyDests: 0, routeLeft: 0, fdSafe: 0, mySafeMin: 99 });
+            continue;
+          }
           rootSet.add(e.word);
           const oppQuick = hasQuickAttackWin(e.dest, rootSet);
           const pr = oppReplyPressure(e.dest, rootSet);
@@ -2830,7 +2976,6 @@
         rootScored.sort((a, b) => (a.safe - b.safe) || (a.routeLeft - b.routeLeft) || (a.replyDests - b.replyDests) || (a.idx - b.idx));
         // 고갈 몰아넣기 즉시 필승: 루트 후보 '전부'에 대해 사전 전체 응수(상대가 낼 수 있는 모든 단어)를
         // 확인해, 어떤 응수를 해도 내 즉시 공격으로 이어지면 탐색 없이 바로 필승 확정한다.
-        // (예전에는 safe === 0 인 앞쪽 후보만 확인해 '업·축·득' 같은 고갈 함정을 놓쳤다)
         for (let i = 0; i < rootScored.length; i++) {
           const cand = rootScored[i];
           rootSet.add(cand.e.word);
@@ -2843,6 +2988,17 @@
                 word: cand.e.word,
                 note: `df-pn 고갈 필승! (상대 응수 ${chk.replies}개 전부 즉시 공격)`,
                 reason: { kind: "dfpn-win", nodes: chk.replies, rootEdges: rootEdges.length, pn: 0, dn: RGE.INF, dest: cand.e.dest, replyDests: cand.replyDests, safeReplies: 0, routeLeft: cand.routeLeft, exhausted: true, replies: chk.replies }
+              }
+            };
+          }
+          if (cand.e.isLoop) {
+            // 돌림(루프) 승리 수: 짝 단어가 모두 쓰여 되돌이 짝이 깨진 돌림 단어 (ikki '순환' 승리와 같은 원리)
+            return {
+              exhausted: true,
+              result: {
+                word: cand.e.word,
+                note: `df-pn 돌림(루프) 필승! (짝 단어가 모두 쓰여 이기는 수 · 상대 응수 ${chk.replies}개)`,
+                reason: { kind: "dfpn-win", nodes: 0, rootEdges: rootEdges.length, pn: 0, dn: RGE.INF, dest: cand.e.dest, replyDests: cand.replyDests, safeReplies: 0, routeLeft: cand.routeLeft, exhausted: true, loopWin: true, replies: chk.replies }
               }
             };
           }
@@ -2914,11 +3070,13 @@
         for (let i = 0; i < n; i++) {
           const sc = setup.rootScored[i];
           const wid = RGE.wordId[sc.e.word];
-          const dest = RGE.nodeId[sc.e.dest];
+          let dest = RGE.nodeId[sc.e.dest];
+          if (dest === undefined) dest = 0;
           RS.rootWid[i] = wid; RS.rootDest[i] = dest;
           let pn0 = 1, dn0 = 1;
           const dt = RGE.nodeType[dest];
-          if (dt === 0) { pn0 = RGE.INF; dn0 = 0; }
+          if (sc.e.isLoop) { pn0 = RGE.INF; dn0 = 0; }
+          else if (dt === 0) { pn0 = RGE.INF; dn0 = 0; }
           else {
             const chH1 = h1 ^ RGE.zn1[dest] ^ RGE.z1[wid];
             const chH2 = h2 ^ RGE.zn2[dest] ^ RGE.z2[wid];
@@ -2978,7 +3136,7 @@
             const m = meta[i];
             return {
               word: m.word,
-              note: `df-pn 필승 증명! (${nodes}국면 탐색 · 상대 안전 갈래 ${m.safe}개)`,
+              note: m.safe < 0 ? `df-pn 돌림(루프) 필승! (${nodes}국면 탐색)` : `df-pn 필승 증명! (${nodes}국면 탐색 · 상대 안전 갈래 ${m.safe}개)`,
               reason: { kind: "dfpn-win", nodes: nodes, rootEdges: RS.rootEdges, pn: rPn[i], dn: rDn[i], dest: m.destSyl, replyDests: m.replyDests, safeReplies: m.safe, routeLeft: m.routeLeft, nps: nps }
             };
           }
