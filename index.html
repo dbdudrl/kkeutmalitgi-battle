@@ -3737,6 +3737,7 @@
       const LOSING_SYLS = new Set(Object.keys(IKKI_DEFENSE));
 
       const CAT_ORDER = { atk: 0, route: 1, yield: 2, def: 3, norm: 4 };
+      const MUST_ATK_SUB = 999;          // 필수 공격 섹션은 다수 승리 공격(3수·5수…) 뒤쪽에 둔다
       const CAT_META = {
         atk: { label: "공격", dot: "dot-atk", badge: "dict-badge-atk", edge: "edge-atk" },
         route: { label: "루트", dot: "dot-route", badge: "dict-badge-route", edge: "edge-route" },
@@ -3769,7 +3770,7 @@
       }
 
       // 단어 하나를 아래 4+1 카테고리로 분류한다: { cat, sub, badge, title }
-      //  · atk   공격 단어: IKKI_ATTACK(최소 승리 수) 또는 상대가 이을 단어가 없는 1수 승리
+      //  · atk   공격 단어: 한방 단어(oppCount 0·1수 승리, sub 1) → 3수·5수… 승리(sub=d) → 필수 공격(sub 999)
       //  · route 루트(공뤂) 단어: IKKI_ROUTE / IKKI_RARE_ROUTE / IKKI_LOOP 또는 끝 음절이 루트 계열(상대 승리 수 없음)
       //  · yield 양보 단어: 시작 음절은 지는 음절이 아닌데 끝 음절이 상대의 필승 공격 음절 → (상대 승리 수 + 1)수 이내 패배
       //  · def   패배(방어) 단어: IKKI_DEFENSE(수세 음절에서 최대한 버티는 수) → depth수 이내 패배
@@ -3781,16 +3782,17 @@
         const oppCount = oppCountFor(nextCh);
         const atkDepth = WORD_ATK_DEPTH.get(w);
 
-        // (A) 공격 단어
+        // (A) 공격 단어 — 한방(1수 승리)은 최상단 전용 섹션으로 분리
         if (atkDepth !== undefined || oppCount === 0) {
           const d = oppCount === 0 ? 1 : atkDepth;
           if (d <= 1) {
-            return { cat: "atk", sub: 1, badge: "1수 승리", title: "공격 단어 (1수 이내 승리)" };
+            return { cat: "atk", sub: 1, badge: oppCount === 0 ? "한방" : "1수 승리", title: "한방 단어 (1수 승리)" };
           }
           return { cat: "atk", sub: d, badge: d + "수 승리", title: "공격 단어 (" + d + "수 이내 승리)" };
         }
         if (MUST_WORD.has(w)) {
-          return { cat: "atk", sub: 0, badge: "필수 공격", title: "공격 단어 (필수 공격)" };
+          // 필수 공격은 한방·다수 승리 공격 뒤쪽에 배치한다(한방보다 앞서지 않게).
+          return { cat: "atk", sub: MUST_ATK_SUB, badge: "필수 공격", title: "공격 단어 (필수 공격)" };
         }
 
         // (B) 루트(공뤂) 단어
@@ -3861,9 +3863,14 @@
         const sections = Array.from(buckets.values());
         for (let i = 0; i < sections.length; i++) {
           const s = sections[i];
+          // 섹션 내부: 세부 등급(sub) 최우선 → 후속 적은 순(날카로운 수) → 다음 음절 가나다순 → 단어 가나다순.
+          //  · 루트 섹션: 주요루트(1) → 희귀루트(2) → 돌림(3) → 루트(4)
+          //  · 양보/패배 섹션: 오래 버티는 순(sub 내림차순) 유지
+          const descSub = s.cat === "yield" || s.cat === "def";
           s.items.sort((a, b) => {
+            if (a.info.sub !== b.info.sub) return descSub ? (b.info.sub - a.info.sub) : (a.info.sub - b.info.sub);
+            if (a.oppCount !== b.oppCount) return a.oppCount - b.oppCount;
             if (a.nextCh !== b.nextCh) return a.nextCh < b.nextCh ? -1 : 1;
-            if (a.info.sub !== b.info.sub) return a.info.sub - b.info.sub;
             return a.w < b.w ? -1 : (a.w > b.w ? 1 : 0);
           });
           const edges = new Set();
@@ -3874,7 +3881,7 @@
           const ca = CAT_ORDER[a.cat], cb = CAT_ORDER[b.cat];
           if (ca !== cb) return ca - cb;
           if (a.cat === "yield" || a.cat === "def") return b.sub - a.sub; // 오래 버티는 순
-          return a.sub - b.sub; // 공격은 빠른 승리 순, 루트는 주요→희귀→돌림→루트
+          return a.sub - b.sub; // 공격은 한방(1) → 3수·5수… → 필수 공격(999) 순, 루트는 주요→희귀→돌림→루트
         });
         return { total: matches.length, counts: counts, sections: sections };
       }
@@ -4052,7 +4059,7 @@
               title: s.title,
               sub: s.sub,
               edges: s.edges,
-              words: s.items.map((it) => ({ w: it.w, badge: it.info.badge, nextCh: it.nextCh, oppCount: it.oppCount }))
+              words: s.items.map((it) => ({ w: it.w, badge: it.info.badge, sub: it.info.sub, nextCh: it.nextCh, oppCount: it.oppCount }))
             }))
           };
         }
