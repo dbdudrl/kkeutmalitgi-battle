@@ -5009,9 +5009,15 @@
         },
         loadChain: function (words) {
           coachSeq++;
-          coachChain = (words || []).map(function (w, i) {
+          const list = words || [];
+          coachChain = list.map(function (w, i) {
             const isMe = i % 2 === 0;
-            return { word: w, who: isMe ? "me" : "ai", name: isMe ? "나" : coachBotName(), dueum: false };
+            let dueum = false;
+            if (i > 0) {
+              const chk = checkConnect(list[i - 1], w, coachRule);
+              dueum = !!(chk && chk.dueum);
+            }
+            return { word: w, who: isMe ? "me" : "ai", name: isMe ? "나" : coachBotName(), dueum: dueum };
           });
           coachHistory = [];
           coachViewIdx = -1;
