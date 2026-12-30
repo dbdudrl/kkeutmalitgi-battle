@@ -3037,6 +3037,11 @@
 
       // 경로 노드의 판별 상태 읽기 (활성 노드면 JD.st, 확정 노드면 정적 값)
       function jdLabel(routeNode) {
+        if (routeNode >= RGE.nodeCount) {
+          // 경로 그래프 밖(도착 음절로만 등록된) 음절: 사전 전체 그래프의 정적 판별값 사용
+          const fid = RGE.FJ.nodeId[RGE.nodes[routeNode]];
+          return fid === undefined ? 1 : RGE.FJ.baseSt[fid];
+        }
         const a = RGE.FJ.actOfRoute[routeNode];
         return a >= 0 ? JD.st[a] : RGE.FJ.baseOfRoute[routeNode];
       }
@@ -3172,8 +3177,8 @@
           if (sd === 0) { pn0 = INF; dn0 = 0; sc = -1500000000; }
           else if (sd === 2) { pn0 = 0; dn0 = INF; sc = 1500000000; }
           else {
-            const chH1 = baseH1 ^ zn1[dest] ^ z1[wid];
-            const chH2 = baseH2 ^ zn2[dest] ^ z2[wid];
+            const chH1 = baseH1 ^ (zn1[dest] | 0) ^ z1[wid];
+            const chH2 = baseH2 ^ (zn2[dest] | 0) ^ z2[wid];
             const ck = (((chH1 >>> 7) & 0x1FFFFFF) * 134217728) + ((chH2 >>> 5) & 0x7FFFFFF);
             const tv = TT.get(ck);
             if (tv !== undefined) {
@@ -3525,7 +3530,7 @@
       function rsRootMoveList(startChar, rootSet) {
         const out = [];
         const sn = RGE.nodeId[startChar];
-        if (sn === undefined) return out;
+        if (sn === undefined || sn >= RGE.nodeCount) return out;
         const seenD = Object.create(null);
         for (let e = RGE.adjOff[sn]; e < RGE.adjOff[sn + 1]; e++) {
           const w = RGE.wordStr[RGE.adjWid[e]];
@@ -3617,7 +3622,7 @@
           RS.badMoves = new Int32Array(N);
         }
         const startNode = RGE.nodeId[startChar];
-        if (startNode === undefined) return null;
+        if (startNode === undefined || startNode >= RGE.nodeCount) return null;
         RS.used.fill(0);
         if (usedSet && usedSet.size) {
           usedSet.forEach(function (w) {
