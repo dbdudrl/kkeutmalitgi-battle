@@ -1790,16 +1790,19 @@
       //  [2026-12-30 강화] 기존 23음절을 오프라인 df-pn 전수 감사(각 음절 300,000~1,200,000국면 + 플레이어
       //  루트 응수 하나하나 뒤 AI 차례 200,000국면, 스크립트 workspace/kkeut-ai-analysis)로 다시 검증해
       //  '진짜 중립' 11음절만 남겼다.
+      //  [2026-12-31] 그 11음절 중 플레이어(받는 쪽) 필승으로 증명된 윤(→윤업)·십(→십불선업)·현(→현업)을
+      //  AI_NEUTRAL_BIASED_SYLS로 옮겨 오프닝 풀에서 제외해, 진짜 미증명 8음절만 남겼다.
       //  · AI_NEUTRAL_PROVEN_WIN_SYLS: 이 음절로 끝나는 오프닝을 주면 다음 차례(플레이어)가 df-pn으로 필승.
-      //  · AI_NEUTRAL_BIASED_SYLS: 편향/AI 유리로 제외.
+      //  · AI_NEUTRAL_BIASED_SYLS: 편향/AI 유리·플레이어 필승으로 제외.
       //      - 유효 루트 응수(즉시 공격·AI 필승 갈래 제외) < 10: 낭(7) 뢰(7) 묘(9) 습(8) 죽(8) 척(9) 춘(9) 희(9)
       //      - AI 즉시 공격·단기 필승 갈래가 25% 이상: 결(7/23) 규(4/15) 직(9/21)
       //      - 듕 함정 루트 보유: 궁 — 궁듕→'듕'(상대 루트 갈래가 '듕깃' 1개뿐인데 그 갈래가 AI 승리 라인)
+      //      - 플레이어(받는 쪽) 필승 증명: 윤(→윤업) 십(→십불선업) 현(→현업)
       //  · AI_NEUTRAL_TRUE_SYLS: 유효 루트 응수 ≥10, AI 즉시 공격·필승 갈래 ≤25%, 고갈·단기 df-pn 필승 없음,
-      //    300,000~1,200,000국면 df-pn으로 플레이어 필승·AI 필승 모두 미증명인 11음절.
+      //    300,000~1,200,000국면 df-pn으로 플레이어 필승·AI 필승 모두 미증명인 8음절.
       const AI_NEUTRAL_PROVEN_WIN_SYLS = new Set(["궤", "닢", "붕", "송", "식", "잎", "홍", "효", "곬", "삐"]);
-      const AI_NEUTRAL_BIASED_SYLS = new Set(["결", "규", "낭", "뢰", "묘", "습", "죽", "척", "춘", "직", "희", "궁"]);
-      const AI_NEUTRAL_TRUE_SYLS = new Set(["견", "권", "륜", "맹", "변", "십", "윤", "좌", "준", "축", "현"]);
+      const AI_NEUTRAL_BIASED_SYLS = new Set(["결", "규", "낭", "뢰", "묘", "습", "죽", "척", "춘", "직", "희", "궁", "윤", "십", "현"]);
+      const AI_NEUTRAL_TRUE_SYLS = new Set(["견", "권", "륜", "맹", "변", "좌", "준", "축"]);
       const AI_NEUTRAL_SYL_STATS = Object.create(null);
       const AI_NEUTRAL_POOL_PER_SYL = 30; // 음절별로 고르게 담아 매 판 끝 음절이 한쪽으로 쏠리지 않게 한다
 
@@ -4676,7 +4679,7 @@
         return res;
       }
 
-      // 진짜 중립 루트 음절 전체 목록 (구엜룰 기준 11개 · AI_NEUTRAL_TRUE_SYLS 와 자동 일치)
+      // 진짜 중립 루트 음절 전체 목록 (구엜룰 기준 8개 · AI_NEUTRAL_TRUE_SYLS 와 자동 일치)
       let COACH_NEUTRAL_SYLS = null;
       function coachNeutralRootSylList() {
         if (COACH_NEUTRAL_SYLS) return COACH_NEUTRAL_SYLS;
