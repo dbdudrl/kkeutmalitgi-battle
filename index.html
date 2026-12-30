@@ -2423,6 +2423,124 @@
           }
           RGE.loopWids = loopWids; RGE.loopDestNode = loopDestNode;
           RGE.loopPartners = loopPartners; RGE.loopByNode = loopByNode;
+          // 돌림 단어별: 이 돌림 단어를 수로 쓸 수 있는 노드 목록 (loopByNode 역방향)
+          const loopNodesOf = new Array(E);
+          for (let i = 0; i < E; i++) loopNodesOf[i] = [];
+          for (let n = 0; n < totalNodes; n++) {
+            const lb = loopByNode[n];
+            for (let k = 0; k < lb.length; k++) loopNodesOf[lb[k]].push(n);
+          }
+          RGE.loopNodesOf = loopNodesOf;
+          // 돌림 단어 wid → 그 단어를 짝으로 갖는 돌림 인덱스 목록
+          const loopPartnersOf = new Array(widCount);
+          for (let i = 0; i < widCount; i++) loopPartnersOf[i] = null;
+          for (let li = 0; li < E; li++) {
+            const ps = loopPartners[li];
+            for (let k = 0; k < ps.length; k++) {
+              const wid = ps[k];
+              if (loopPartnersOf[wid] === null) loopPartnersOf[wid] = [li];
+              else if (loopPartnersOf[wid].indexOf(li) < 0) loopPartnersOf[wid].push(li);
+            }
+          }
+          RGE.loopPartnersOf = loopPartnersOf;
+          const loopIdxOfWid = new Int32Array(widCount);
+          for (let i = 0; i < widCount; i++) loopIdxOfWid[i] = -1;
+          for (let li = 0; li < E; li++) loopIdxOfWid[loopWids[li]] = li;
+          RGE.loopIdxOfWid = loopIdxOfWid;
+        }
+
+        // [4차] 쌍(첫 음절 → 도착 노드) 그래프 · 첫 음절별 단어 목록 · 역방향 쌍(pairBack)
+        {
+          const nodeChars = new Array(totalNodes);
+          for (let n = 0; n < totalNodes; n++) {
+            const ch = RGE.nodes[n];
+            const alt = getDueum(ch);
+            nodeChars[n] = (alt && alt !== ch) ? [ch, alt] : [ch];
+          }
+          RGE.nodeChars = nodeChars;
+          const pOff = new Int32Array(totalNodes + 1);
+          const pFirst = [], pDest = [], pWids = [], pNode = [];
+          const lookup = Object.create(null);
+          for (let n = 0; n < totalNodes; n++) {
+            pOff[n] = pFirst.length;
+            for (let e = adjOff[n]; e < adjOff[n + 1]; e++) {
+              const wid = adjWid[e];
+              const fc = RGE.wordStr[wid][0];
+              const dn = adjDest[e];
+              const key = n + "|" + fc + "|" + dn;
+              let pi = lookup[key];
+              if (pi === undefined) {
+                pi = pFirst.length;
+                lookup[key] = pi;
+                pFirst.push(fc); pDest.push(dn); pWids.push([]); pNode.push(n);
+              }
+              const arr = pWids[pi];
+              if (arr.length === 0 || arr[arr.length - 1] !== wid) arr.push(wid);
+            }
+          }
+          pOff[totalNodes] = pFirst.length;
+          const P = pFirst.length;
+          const pBack = new Int32Array(P);
+          for (let p = 0; p < P; p++) {
+            const z = pDest[p], c = pFirst[p];
+            let bk = -1;
+            if (nodeChars[z].indexOf(c) >= 0) {
+              const k2 = lookup[z + "|" + c + "|" + z];
+              if (k2 !== undefined) bk = k2;
+            }
+            pBack[p] = bk;
+          }
+          const pNodeArr = new Int32Array(P);
+          for (let p = 0; p < P; p++) pNodeArr[p] = pNode[p];
+          const selfPairs = new Array(totalNodes);
+          for (let n = 0; n < totalNodes; n++) selfPairs[n] = [];
+          for (let p = 0; p < P; p++) if (pDest[p] === pNodeArr[p]) selfPairs[pNodeArr[p]].push(p);
+          // 첫 음절별 단어 목록 (그래프 간선에 쓰인 단어만)
+          const firstMap = Object.create(null);
+          const firstChars = [], firstLists = [];
+          const widFirstId = new Int32Array(widCount);
+          for (let i = 0; i < widCount; i++) widFirstId[i] = -1;
+          for (let p = 0; p < P; p++) {
+            const c = pFirst[p];
+            let fid = firstMap[c];
+            if (fid === undefined) { fid = firstChars.length; firstMap[c] = fid; firstChars.push(c); firstLists.push([]); }
+            const arr = pWids[p];
+            for (let i = 0; i < arr.length; i++) {
+              const wid = arr[i];
+              if (widFirstId[wid] < 0) { widFirstId[wid] = fid; firstLists[fid].push(wid); }
+            }
+          }
+          // 단어별 소속 쌍 목록
+          const widPairs = new Array(widCount);
+          for (let i = 0; i < widCount; i++) widPairs[i] = null;
+          for (let p = 0; p < P; p++) {
+            const arr = pWids[p];
+            for (let i = 0; i < arr.length; i++) {
+              const wid = arr[i];
+              if (widPairs[wid] === null) widPairs[wid] = [p];
+              else if (widPairs[wid].indexOf(p) < 0) widPairs[wid].push(p);
+            }
+          }
+          // dest 로 끝나는 단어들의 서로 다른 첫 음절 수 P (정적)
+          const nodePredFirst = new Int32Array(totalNodes);
+          {
+            const sets = new Array(totalNodes);
+            for (let n = 0; n < totalNodes; n++) sets[n] = Object.create(null);
+            for (let wid = 0; wid < widCount; wid++) {
+              const dn = widDestNode[wid];
+              if (dn < totalNodes) sets[dn][RGE.wordStr[wid][0]] = 1;
+            }
+            for (let n = 0; n < totalNodes; n++) {
+              let c = 0;
+              for (const k in sets[n]) c++;
+              nodePredFirst[n] = c;
+            }
+          }
+          RGE.pairOff = pOff; RGE.pairFirst = pFirst; RGE.pairDest = pDest; RGE.pairWids = pWids;
+          RGE.pairNode = pNodeArr; RGE.pairBack = pBack; RGE.pairCount = P;
+          RGE.widPairs = widPairs; RGE.selfPairs = selfPairs;
+          RGE.firstChars = firstChars; RGE.firstLists = firstLists; RGE.widFirstId = widFirstId;
+          RGE.nodePredFirst = nodePredFirst;
         }
       }
 
@@ -2440,6 +2558,8 @@
         stampGen: 0,
         rPn: 0, rDn: 0,
         quickCache: Object.create(null),
+        noProgress: false, maxDepth: 128,
+        UNB: 1000000000,
         INF: 50000000
       };
 
@@ -2477,8 +2597,10 @@
           if (dt === 0) wm[u]--;
           else if (dt === 2) bm[u]--;
         }
+        if (JD.active) jdOnUse(wid);
       }
       function rsUndo(wid) {
+        if (JD.active) jdOnUndo(wid);
         RS.used[wid] = 0;
         if (RS.usedSet) RS.usedSet.delete(RGE.wordStr[wid]);
         const arr = RGE.widNodes[wid];
@@ -2595,61 +2717,422 @@
         RS.rDn = 1;
       }
 
-      // 노드 확장: 지금 쓸 수 있는 루트 단어 갈래(도착 음절 기준 묶음)와 TT의 자식 pn/dn·오더링 점수
-      // 반환값: nc (0이면 갈 곳 없음 = 지는 국면)
-      function rsExpand(node, depth, baseH1, baseH2) {
-        const INF = RS.INF;
-        rsEnsureDepth(depth);
-        const cWid = RS.cWid[depth], cDest = RS.cDest[depth], cPn = RS.cPn[depth], cDn = RS.cDn[depth];
-        const cScore = RS.cScore[depth], cStamp = RS.cStamp[depth];
-        const sid = ++RS.stampGen;
-        let nc = 0;
-        const deg = RS.deg, wm = RS.winMoves, bm = RS.badMoves;
-        const adjOff = RGE.adjOff, adjWid = RGE.adjWid, adjDest = RGE.adjDest;
-        const nodeType = RGE.nodeType, used = RS.used;
-        const z1 = RGE.z1, z2 = RGE.z2, zn1 = RGE.zn1, zn2 = RGE.zn2;
-        const TT = RGE.TT, PACK = RGE.TT_PACK;
-        for (let e = adjOff[node], eEnd = adjOff[node + 1]; e < eEnd; e++) {
-          const wid = adjWid[e];
-          if (used[wid]) continue;
-          const dest = adjDest[e];
-          if (cStamp[dest] === sid) continue;
-          cStamp[dest] = sid;
-          cWid[nc] = wid; cDest[nc] = dest;
-          let dt = nodeType[dest];
-          if (dt !== 0) {
-            if (rsHasLoopWin(dest)) dt = 2;
-            else if (dt === 2 && !rsHasWinWord(dest)) dt = 1;
-          }
-          let pn0, dn0, sc;
-          if (dt === 0) { pn0 = INF; dn0 = 0; sc = -1000000; }
-          else if (dt === 2) { pn0 = 0; dn0 = INF; sc = 1000000; }
-          else {
-            const chH1 = baseH1 ^ zn1[dest] ^ z1[wid];
-            const chH2 = baseH2 ^ zn2[dest] ^ z2[wid];
-            const ck = (((chH1 >>> 7) & 0x1FFFFFF) * 134217728) + ((chH2 >>> 5) & 0x7FFFFFF);
-            const tv = TT.get(ck);
-            if (tv !== undefined) {
-              const tp = Math.floor(tv / PACK);
-              const td2 = tv - tp * PACK;
-              pn0 = tp; dn0 = td2;
-            } else { pn0 = 1; dn0 = 1; }
-            if (pn0 === 0) sc = 1000000;
-            else if (dn0 === 0) sc = -1000000;
-            else {
-              const safe = deg[dest] - bm[dest];
-              sc = wm[dest] * 10000 + safe * 16 + deg[dest];
+      // ======================================================================
+      // [2026-12-31 4차] 이끼 공개 알고리즘 핵심 반영
+      //  ① 증분 동적 국면 판별 (Incremental Dynamic Judge):
+      //     사전 전체(구엜룰 단어 26만 개 · 음절 ~2,000)를 그래프로 두고, 수를 둘 때마다
+      //     바뀐 음절(단어의 근원 노드)에서부터 역방향 인접으로만 승패를 전파한다.
+      //     바뀐 값은 trail 에 기록해 undo 때 그대로 되돌린다(미정 → 확정 방향으로만 진행).
+      //     돌림 단어(IKKI_LOOP)는 이끼처럼 지운 그래프로 판별한다.
+      //  ② 이끼식 df-pn 수식: dn = max(pn) + (열린 자식 − 1), 자식 문턱 d2 × 1.25
+      //  ③ 수 순서·초깃값: 10^9·S + 1000(N+F) − 250B − P − 10^6·T,
+      //     초깃값 pn 1 / dn 2·max(N,1)+F (넘기기·함정 수 보정)
+      //  ④ 무승부 잎(∞,∞): 루트·내부 모두 '진전 가능한 자식'을 계속 골라 예산을 끝까지 쓴다
+      // ======================================================================
+      const JD = {
+        st: null, cL: null, cW: null, cU: null, deg: null, q: null, qh: 0, qt: 0,
+        trA: [], trI: [], trO: [],
+        pairCnt: null, pairLeft: null, nodePairOpen: null, firstLeft: null, active: false, ck: []
+      };
+      const HEUR = { pn: 1, dn: 1, sc: 0 };
+
+      // ---- 사전 전체 그래프(FJ) 구축 + 정적 분류(승패 전파) — 페이지당 1회 ----
+      //  · 정적 분류: 단어 26만 개 전체를 쌍(pair: 노드=끝 음절, 도착 음절) 그래프로 두고 승패 전파(ikki 분류와 동일 원리).
+      //  · 동적 판별: 정적으로 '미정'인 음절(루트 음절 등 ~225개)만 활성 부분그래프로 뽑아, 수를 둘 때마다
+      //    바뀐 쌍만 역방향으로 전파한다(확정된 음절은 변하지 않으므로 전파 대상에서 제외 → 작고 빠름).
+      function initFullJudge() {
+        if (RGE.FJ) return;
+        const all = (typeof ALL_LIST !== "undefined" && ALL_LIST) ? ALL_LIST : GUEL_WORDS_STR.split("|");
+        const loopSet = new Set();
+        for (let li = 0; li < RGE.loopWids.length; li++) loopSet.add(RGE.wordStr[RGE.loopWids[li]]);
+        const nodeId = Object.create(null), nodeList = [];
+        function addNode(ch) { if (ch && nodeId[ch] === undefined) { nodeId[ch] = nodeList.length; nodeList.push(ch); } }
+        for (let i = 0; i < all.length; i++) {
+          const w = all[i];
+          if (loopSet.has(w)) continue;
+          const a = w[0], b = w[w.length - 1];
+          addNode(a); addNode(b);
+          const da = getDueum(a); if (da) addNode(da);
+          const db = getDueum(b); if (db) addNode(db);
+        }
+        const N = nodeList.length;
+        const wordArr = [], wordToWid = Object.create(null);
+        const firstWids = Object.create(null);
+        for (let i = 0; i < all.length; i++) {
+          const w = all[i];
+          if (loopSet.has(w)) continue;
+          const wid = wordArr.length;
+          wordArr.push(w); wordToWid[w] = wid;
+          const c = w[0];
+          (firstWids[c] || (firstWids[c] = [])).push(wid);
+        }
+        const M = wordArr.length;
+        // 노드별 쌍(pair) 구성: D(x)의 단어들을 도착 음절별로 묶는다
+        const pairNode = [], pairDest = [], pairCnt = [];
+        const wpA = new Int32Array(M), wpB = new Int32Array(M), wpC = new Int32Array(M);
+        wpA.fill(-1); wpB.fill(-1); wpC.fill(-1);
+        const pairOff = new Int32Array(N + 1);
+        for (let i = 0; i < N; i++) {
+          pairOff[i] = pairNode.length;
+          const ch = nodeList[i], alt = getDueum(ch);
+          const cs = (alt && alt !== ch) ? [ch, alt] : [ch];
+          const pm = new Map();
+          for (let k = 0; k < cs.length; k++) {
+            const ws = firstWids[cs[k]]; if (!ws) continue;
+            for (let j = 0; j < ws.length; j++) {
+              const wid = ws[j];
+              const dc = wordArr[wid][wordArr[wid].length - 1];
+              let pid = pm.get(dc);
+              if (pid === undefined) {
+                pid = pairNode.length; pm.set(dc, pid);
+                pairNode.push(i); pairDest.push(nodeId[dc]); pairCnt.push(0);
+              }
+              pairCnt[pid]++;
+              if (wpA[wid] < 0) wpA[wid] = pid;
+              else if (wpB[wid] < 0) wpB[wid] = pid;
+              else if (wpC[wid] < 0) wpC[wid] = pid;
             }
           }
-          cPn[nc] = pn0; cDn[nc] = dn0; cScore[nc] = sc;
-          nc++;
         }
-        return nc;
+        pairOff[N] = pairNode.length;
+        const P = pairNode.length;
+        const pairNodeArr = new Int32Array(P), pairDestArr = new Int32Array(P), pairCnt0 = new Int32Array(P);
+        for (let pTag = 0; pTag < P; pTag++) { pairNodeArr[pTag] = pairNode[pTag]; pairDestArr[pTag] = pairDest[pTag]; pairCnt0[pTag] = pairCnt[pTag]; }
+        // 정적 분류(승패 전파) — 전체 그래프
+        const baseSt = new Int8Array(N), baseCL = new Int32Array(N), baseCW = new Int32Array(N), baseCU = new Int32Array(N), baseDeg = new Int32Array(N);
+        baseSt.fill(1);
+        const revCnt = new Int32Array(N);
+        for (let pTag = 0; pTag < P; pTag++) revCnt[pairDestArr[pTag]]++;
+        const revOff = new Int32Array(N + 1);
+        for (let i = 0; i < N; i++) revOff[i + 1] = revOff[i] + revCnt[i];
+        const revIds = new Int32Array(P), revCur = new Int32Array(N);
+        for (let pTag = 0; pTag < P; pTag++) { const d = pairDestArr[pTag]; revIds[revOff[d] + revCur[d]++] = pTag; }
+        const q = new Int32Array(N + 16);
+        let qh = 0, qt = 0;
+        for (let i = 0; i < N; i++) { const d = pairOff[i + 1] - pairOff[i]; baseDeg[i] = d; baseCU[i] = d; }
+        for (let i = 0; i < N; i++) {
+          if (baseDeg[i] === 0) { baseSt[i] = 0; q[qt++] = i; continue; }
+          let allSelf = true;
+          for (let pTag = pairOff[i], pEnd = pairOff[i + 1]; pTag < pEnd; pTag++) if (pairDestArr[pTag] !== i) { allSelf = false; break; }
+          if (allSelf) {
+            let k = 0;
+            for (let pTag = pairOff[i], pEnd = pairOff[i + 1]; pTag < pEnd; pTag++) k += pairCnt0[pTag];
+            baseSt[i] = (k & 1) ? 2 : 0; q[qt++] = i;
+          }
+        }
+        while (qh < qt) {
+          const d = q[qh++]; const sd = baseSt[d];
+          for (let r = revOff[d], rEnd = revOff[d + 1]; r < rEnd; r++) {
+            const pTag = revIds[r]; const p = pairNodeArr[pTag];
+            if (baseSt[p] !== 1) continue;
+            baseCU[p]--;
+            if (sd === 0) { baseCL[p]++; baseSt[p] = 2; q[qt++] = p; }
+            else { baseCW[p]++; if (baseCW[p] === baseDeg[p]) { baseSt[p] = 0; q[qt++] = p; } }
+          }
+        }
+        // 활성 부분그래프: 정적으로 미정(baseSt===1)인 노드만
+        const actOfFull = new Int32Array(N); actOfFull.fill(-1);
+        const actFull = [];
+        for (let i = 0; i < N; i++) if (baseSt[i] === 1) { actOfFull[i] = actFull.length; actFull.push(i); }
+        const NA = actFull.length;
+        // 활성 노드에서 나가는 쌍(active pair)과, 활성 노드로 들어오는 역방향 목록
+        const pairToAct = new Int32Array(P); pairToAct.fill(-1);
+        const apNode = [], apDestAct = [], apCnt0 = [], apDestSt = [];
+        for (let pTag = 0; pTag < P; pTag++) {
+          const an = actOfFull[pairNodeArr[pTag]];
+          if (an < 0) continue;
+          const dFull = pairDestArr[pTag];
+          const da = actOfFull[dFull];
+          pairToAct[pTag] = apNode.length;
+          apNode.push(an);
+          apCnt0.push(pairCnt0[pTag]);
+          if (da >= 0) { apDestAct.push(da); apDestSt.push(1); }
+          else { apDestAct.push(-1); apDestSt.push(baseSt[dFull]); }
+        }
+        const AP = apNode.length;
+        const apNodeArr = new Int32Array(AP), apDestActArr = new Int32Array(AP), apCnt0Arr = new Int32Array(AP), apDestStArr = new Int8Array(AP);
+        for (let a = 0; a < AP; a++) { apNodeArr[a] = apNode[a]; apDestActArr[a] = apDestAct[a]; apCnt0Arr[a] = apCnt0[a]; apDestStArr[a] = apDestSt[a]; }
+        const rCnt = new Int32Array(NA);
+        for (let a = 0; a < AP; a++) if (apDestActArr[a] >= 0) rCnt[apDestActArr[a]]++;
+        const rOff = new Int32Array(NA + 1);
+        for (let i = 0; i < NA; i++) rOff[i + 1] = rOff[i] + rCnt[i];
+        const rIds = new Int32Array(rOff[NA]), rSrc = new Int32Array(rOff[NA]), rCur = new Int32Array(NA);
+        for (let a = 0; a < AP; a++) {
+          const da = apDestActArr[a]; if (da < 0) continue;
+          const pos = rOff[da] + rCur[da]++;
+          rIds[pos] = a; rSrc[pos] = apNodeArr[a];
+        }
+        // 활성 초기 카운터 (전체 그래프 전파 결과에서)
+        const actSt0 = new Int8Array(NA); actSt0.fill(1);
+        const actCL0 = new Int32Array(NA), actCW0 = new Int32Array(NA), actCU0 = new Int32Array(NA), actDeg0 = new Int32Array(NA);
+        for (let a = 0; a < NA; a++) {
+          const f = actFull[a];
+          actCL0[a] = baseCL[f]; actCW0[a] = baseCW[f]; actCU0[a] = baseCU[f]; actDeg0[a] = baseDeg[f];
+        }
+        // 경로 그래프 노드/단어 대응
+        const fullOfRoute = new Int32Array(RGE.nodeCount);
+        const actOfRoute = new Int32Array(RGE.nodeCount), baseOfRoute = new Int8Array(RGE.nodeCount);
+        for (let n = 0; n < RGE.nodeCount; n++) {
+          const id = nodeId[RGE.nodes[n]];
+          fullOfRoute[n] = id === undefined ? -1 : id;
+          if (id === undefined) { actOfRoute[n] = -1; baseOfRoute[n] = 1; }
+          else { actOfRoute[n] = actOfFull[id]; baseOfRoute[n] = baseSt[id]; }
+        }
+        const widOfRoute = new Int32Array(RGE.widCount);
+        for (let w = 0; w < RGE.widCount; w++) {
+          const id = wordToWid[RGE.wordStr[w]];
+          widOfRoute[w] = id === undefined ? -1 : id;
+        }
+        const loopNodesOfAct = new Array(RGE.loopWids.length);
+        for (let li = 0; li < RGE.loopWids.length; li++) {
+          const ns = RGE.loopNodesOf[li]; const arr = [];
+          for (let i = 0; i < ns.length; i++) { const a = actOfRoute[ns[i]]; if (a >= 0 && arr.indexOf(a) < 0) arr.push(a); }
+          loopNodesOfAct[li] = arr;
+        }
+        RGE.FJ = { N: N, M: M, NA: NA, nodeId: nodeId, nodeList: nodeList,
+          wpA: wpA, wpB: wpB, wpC: wpC, pairToAct: pairToAct,
+          apNode: apNodeArr, apDestAct: apDestActArr, apCnt0: apCnt0Arr, apDestSt: apDestStArr, AP: AP,
+          rOff: rOff, rIds: rIds, rSrc: rSrc,
+          actSt0: actSt0, actCL0: actCL0, actCW0: actCW0, actCU0: actCU0, actDeg0: actDeg0,
+          fullOfRoute: fullOfRoute, actOfRoute: actOfRoute, baseOfRoute: baseOfRoute, widOfRoute: widOfRoute,
+          loopNodesOfAct: loopNodesOfAct, loopSet: loopSet, baseSt: baseSt, baseCounts: { LOSE: 0, UNK: NA, WIN: 0 } };
+        let bl = 0, bw = 0; for (let i = 0; i < N; i++) { if (baseSt[i] === 0) bl++; else if (baseSt[i] === 2) bw++; }
+        RGE.FJ.baseCounts = { LOSE: bl, UNK: NA, WIN: bw };
       }
 
-      // df-pn (negamax 증명수): pn = 이 국면의 차례인 쪽이 이김을 증명하는 최소 리프 수,
-      // dn = 짐을 증명하는 최소 리프 수. 이김 확정 pn 0 / 짐 확정 dn 0.
-      // TT에 pn/dn을 저장해 다시 방문하면 임계값을 넘길 때까지 이어서 확장한다.
+      function jdSave(arr, i) {
+        JD.trA.push(arr); JD.trI.push(i); JD.trO.push(arr[i]);
+      }
+      function jdRestore() {
+        const A = JD.trA, I = JD.trI, O = JD.trO;
+        for (let k = A.length - 1; k >= 0; k--) A[k][I[k]] = O[k];
+        A.length = 0; I.length = 0; O.length = 0;
+      }
+
+      // 큐에 쌓인 '새로 확정된 노드'를 활성 부분그래프의 역방향 쌍 인접으로 전파
+      function jdRunQueue() {
+        const FJ = RGE.FJ;
+        const st = JD.st, cL = JD.cL, cW = JD.cW, cU = JD.cU, q = JD.q, deg = JD.deg, pc = JD.pairCnt;
+        const rOff = FJ.rOff, rIds = FJ.rIds, rSrc = FJ.rSrc;
+        const TA = JD.trA, TI = JD.trI, TO = JD.trO;
+        let qh = JD.qh, qt = JD.qt;
+        while (qh < qt) {
+          const d = q[qh++];
+          const sd = st[d];
+          for (let e = rOff[d], eEnd = rOff[d + 1]; e < eEnd; e++) {
+            const p = rSrc[e];
+            if (st[p] !== 1) continue;
+            const pTag = rIds[e];
+            if (pc[pTag] <= 0) continue;
+            TA.push(cU); TI.push(p); TO.push(cU[p]); cU[p]--;
+            if (sd === 0) {
+              TA.push(cL); TI.push(p); TO.push(cL[p]); cL[p]++;
+              TA.push(st); TI.push(p); TO.push(1); st[p] = 2; q[qt++] = p;
+            } else {
+              TA.push(cW); TI.push(p); TO.push(cW[p]); cW[p]++;
+              if (cW[p] === deg[p]) { TA.push(st); TI.push(p); TO.push(1); st[p] = 0; q[qt++] = p; }
+            }
+          }
+        }
+        JD.qh = qh; JD.qt = qt;
+      }
+
+      // 돌림 단어 짝이 모두 쓰이면 남은 돌림 단어가 승리 수 → 그 단어를 쓸 수 있는 활성 노드를 승리로
+      function jdLoopCheck(routeWid, log) {
+        const lp = RGE.loopPartnersOf[routeWid];
+        if (!lp) return;
+        const st = JD.st, q = JD.q, lw = RGE.loopWids, lpart = RGE.loopPartners;
+        const used = RS.used, loopNodesOfAct = RGE.FJ.loopNodesOfAct;
+        for (let i = 0; i < lp.length; i++) {
+          const li = lp[i];
+          if (used[lw[li]]) continue;
+          const ps = lpart[li]; let all = true;
+          for (let k = 0; k < ps.length; k++) if (!used[ps[k]]) { all = false; break; }
+          if (!all) continue;
+          const ns = loopNodesOfAct[li];
+          for (let k = 0; k < ns.length; k++) {
+            const n = ns[k];
+            if (st[n] !== 1) continue;
+            if (log) jdSave(st, n);
+            st[n] = 2; q[JD.qt++] = n;
+          }
+        }
+      }
+
+      // 활성 그래프에서 단어 하나(fullWid)를 지운다:
+      //  · 그 단어가 속한 활성 쌍의 남은 단어 수를 줄이고, 0이 될 때만 그 쌍을 없애고 전파한다(ikki '아무것도 바뀌지 않는 수' 건너뛰기).
+      function jdRemoveFull(fw, log) {
+        const FJ = RGE.FJ;
+        const st = JD.st, cL = JD.cL, cW = JD.cW, cU = JD.cU, q = JD.q, deg = JD.deg, pc = JD.pairCnt;
+        const pToAct = FJ.pairToAct, apNode = FJ.apNode, apDestAct = FJ.apDestAct, apDestSt = FJ.apDestSt;
+        const TA = JD.trA, TI = JD.trI, TO = JD.trO;
+        for (let slot = 0; slot < 3; slot++) {
+          const gp = slot === 0 ? FJ.wpA[fw] : (slot === 1 ? FJ.wpB[fw] : FJ.wpC[fw]);
+          if (gp < 0) break;
+          const pTag = pToAct[gp];
+          if (pTag < 0) continue;
+          if (log) { TA.push(pc); TI.push(pTag); TO.push(pc[pTag]); }
+          pc[pTag]--;
+          if (pc[pTag] > 0) continue;
+          const u = apNode[pTag];
+          if (log) { TA.push(deg); TI.push(u); TO.push(deg[u]); }
+          deg[u]--;
+          const da = apDestAct[pTag];
+          const sd = da >= 0 ? st[da] : apDestSt[pTag];
+          if (sd === 0) { if (log) { TA.push(cL); TI.push(u); TO.push(cL[u]); } cL[u]--; }
+          else if (sd === 2) { if (log) { TA.push(cW); TI.push(u); TO.push(cW[u]); } cW[u]--; }
+          else { if (log) { TA.push(cU); TI.push(u); TO.push(cU[u]); } cU[u]--; }
+          if (st[u] !== 1) continue;
+          if (cL[u] > 0) { if (log) { TA.push(st); TI.push(u); TO.push(1); } st[u] = 2; q[JD.qt++] = u; }
+          else if (cW[u] === deg[u]) { if (log) { TA.push(st); TI.push(u); TO.push(1); } st[u] = 0; q[JD.qt++] = u; }
+        }
+      }
+
+      // 탐색 시작 시: 정적 분류 상태를 복사하고, 이미 쓴 단어들을 지워 판별 상태를 맞춘다
+      function jdInit() {
+        initFullJudge();
+        const FJ = RGE.FJ;
+        const NA = FJ.NA;
+        if (!JD.st || JD.st.length !== NA) {
+          JD.st = new Int8Array(NA); JD.cL = new Int32Array(NA); JD.cW = new Int32Array(NA); JD.cU = new Int32Array(NA);
+          JD.deg = new Int32Array(NA); JD.q = new Int32Array(NA + 16); JD.pairCnt = new Int32Array(FJ.AP);
+        }
+        JD.trA.length = 0; JD.trI.length = 0; JD.trO.length = 0; JD.ck.length = 0;
+        JD.st.set(FJ.actSt0); JD.cL.set(FJ.actCL0); JD.cW.set(FJ.actCW0); JD.cU.set(FJ.actCU0); JD.deg.set(FJ.actDeg0);
+        JD.pairCnt.set(FJ.apCnt0);
+        const st = JD.st, cL = JD.cL, cW = JD.cW, cU = JD.cU, deg = JD.deg, q = JD.q;
+        if (!JD.pairLeft) {
+          JD.pairLeft = new Int32Array(RGE.pairCount); JD.nodePairOpen = new Int32Array(RGE.nodeCount);
+          JD.firstLeft = new Int32Array(RGE.firstChars.length);
+        }
+        const pL = JD.pairLeft, nPO = JD.nodePairOpen, fL = JD.firstLeft;
+        const pWids = RGE.pairWids, pOff = RGE.pairOff, used = RS.used;
+        for (let p = 0; p < RGE.pairCount; p++) {
+          const ws = pWids[p]; let c = 0;
+          for (let i = 0; i < ws.length; i++) if (!used[ws[i]]) c++;
+          pL[p] = c;
+        }
+        for (let n = 0; n < RGE.nodeCount; n++) {
+          let o = 0;
+          for (let p = pOff[n], pEnd = pOff[n + 1]; p < pEnd; p++) if (pL[p] > 0) o++;
+          nPO[n] = o;
+        }
+        const FL = RGE.firstLists;
+        for (let f = 0; f < FL.length; f++) {
+          const ws = FL[f]; let c = 0;
+          for (let i = 0; i < ws.length; i++) if (!used[ws[i]]) c++;
+          fL[f] = c;
+        }
+        // 이미 쓴 경로 단어들 제거 (trail 없이)
+        JD.qh = 0; JD.qt = 0;
+        const widOfRoute = FJ.widOfRoute, loopSet = FJ.loopSet;
+        for (let w = 0; w < RGE.widCount; w++) {
+          if (!used[w]) continue;
+          const fw = widOfRoute[w];
+          if (fw >= 0) jdRemoveFull(fw, false);
+          if (loopSet.has(RGE.wordStr[w])) jdLoopCheck(w, false);
+        }
+        jdRunQueue();
+      }
+
+      // 경로 노드의 판별 상태 읽기 (활성 노드면 JD.st, 확정 노드면 정적 값)
+      function jdLabel(routeNode) {
+        const a = RGE.FJ.actOfRoute[routeNode];
+        return a >= 0 ? JD.st[a] : RGE.FJ.baseOfRoute[routeNode];
+      }
+
+      // 단어 사용(탐색 중): 쌍 카운트 + 사전 전체 그래프 증분 판별 + 돌림 승리 수
+      function jdOnUse(wid) {
+        JD.ck.push(JD.trA.length);
+        if (!JD.pairLeft) return;
+        const pL = JD.pairLeft;
+        const wp = RGE.widPairs[wid];
+        if (wp) {
+          const nPO = JD.nodePairOpen, pNode = RGE.pairNode;
+          for (let i = 0; i < wp.length; i++) {
+            const p = wp[i]; pL[p]--; if (pL[p] === 0) nPO[pNode[p]]--;
+          }
+        }
+        const fid = RGE.widFirstId[wid];
+        if (fid >= 0) JD.firstLeft[fid]--;
+        JD.qh = 0; JD.qt = 0;
+        const fw = RGE.FJ.widOfRoute[wid];
+        if (fw >= 0) jdRemoveFull(fw, true);
+        jdLoopCheck(wid, true);
+        jdRunQueue();
+      }
+
+      function jdOnUndo(wid) {
+        const ck = JD.ck.pop();
+        const A = JD.trA, I = JD.trI, O = JD.trO;
+        for (let k = A.length - 1; k >= ck; k--) A[k][I[k]] = O[k];
+        A.length = ck; I.length = ck; O.length = ck;
+        const pL = JD.pairLeft;
+        if (!pL) return;
+        const wp = RGE.widPairs[wid];
+        if (wp) {
+          const nPO = JD.nodePairOpen, pNode = RGE.pairNode;
+          for (let i = 0; i < wp.length; i++) {
+            const p = wp[i]; if (pL[p] === 0) nPO[pNode[p]]++; pL[p]++;
+          }
+        }
+        const fid = RGE.widFirstId[wid];
+        if (fid >= 0) JD.firstLeft[fid]++;
+      }
+
+      // [③] 이끼식 수 순서 점수·초깃값: 이 수(wid, 쌍 pIdx → dest)를 쓴 직후 기준
+      //   N = 상대의 (첫 음절, 끝 음절) 쌍 선택지 수 · F = 외길 응수 수(≤2)
+      //   B = 상대가 이 첫 음절을 다시 고를 수 있음 · P = dest 로 끝나는 단어의 첫 음절 수
+      //   S = 상대에게 넘기기 단어(자기 자신으로 돌아오는 단어)가 남음 · T = 함정 수
+      function rsMoveHeur(wid, dest, pIdx) {
+        const INF = RS.INF;
+        const pL = JD.pairLeft, nPO = JD.nodePairOpen;
+        const qW = RGE.pairBack[pIdx];
+        const B = qW >= 0 ? 1 : 0;
+        let N = nPO[dest];
+        if (B && pL[qW] === 1) N--;
+        if (N < 0) N = 0;
+        let S = 0;
+        const sp = RGE.selfPairs[dest];
+        for (let i = 0; i < sp.length; i++) {
+          const q = sp[i]; let cnt = pL[q]; if (q === qW) cnt--;
+          if (cnt > 0) { S = 1; break; }
+        }
+        let F = 0;
+        const pOff = RGE.pairOff, pDest = RGE.pairDest, pBack = RGE.pairBack;
+        for (let q = pOff[dest], qEnd = pOff[dest + 1]; q < qEnd; q++) {
+          let cnt = pL[q]; if (q === qW) cnt--;
+          if (cnt <= 0) continue;
+          const z = pDest[q];
+          let mine = nPO[z];
+          const bq = pBack[q];
+          if (bq >= 0 && pL[bq] === 1) mine--;
+          if (mine <= 1) { F++; if (F >= 2) break; }
+        }
+        let T = 0;
+        const fid = RGE.widFirstId[wid];
+        if (B && fid >= 0 && JD.firstLeft[fid] === 3) {
+          const ws = RGE.firstLists[fid];
+          let d1 = -1, d2 = -1, cnt = 0;
+          for (let i = 0; i < ws.length; i++) {
+            const w2 = ws[i];
+            if (w2 === wid || RS.used[w2]) continue;
+            cnt++;
+            if (d1 < 0) d1 = RGE.widDestNode[w2]; else if (d2 < 0) d2 = RGE.widDestNode[w2];
+            if (cnt > 2) break;
+          }
+          if (cnt === 2 && d1 >= 0 && d2 >= 0 && d1 !== d2) T = 1;
+        }
+        const P = RGE.nodePredFirst[dest];
+        const base = 2 * (N > 1 ? N : 1) + F;
+        let pn0 = 1, dn0 = base;
+        if (S) dn0 = dn0 * 2 + 8;
+        if (T) { pn0 = 2; dn0 = dn0 >> 1; if (dn0 < 1) dn0 = 1; }
+        if (dn0 > INF) dn0 = INF;
+        const sc = (S ? 1000000000 : 0) + 1000 * (N + F) - 250 * B - P - (T ? 1000000 : 0);
+        HEUR.pn = pn0; HEUR.dn = dn0; HEUR.sc = sc;
+      }
+
       // 이 노드에 '살아 있는 돌림 승리 수'가 있는가 (짝이 모두 쓰인 돌림 단어)
       function rsHasLoopWin(node) {
         const lbn = RGE.loopByNode[node];
@@ -2666,183 +3149,297 @@
         return false;
       }
 
-      function rsSolve(node, depth, thPn, thDn) {
+      // 노드 확장: 지금 쓸 수 있는 쌍(첫 음절 → 도착 음절)마다 자식 하나.
+      function rsExpand(node, depth, baseH1, baseH2) {
         const INF = RS.INF;
-        RS.nodes++;
-        if ((RS.nodes & 255) === 0) {
-          if ((RS.nodes & 65535) === 0 || !RS.calibrated) rsCalibrate();
-          const now = performance.now();
-          if (RS.nodes >= RS.nodeCap || RS.nodes >= RS.sliceCap || now >= RS.deadline || now >= RS.sliceDeadline) {
-            rsTimeoutStop();
-            return;
-          }
-        }
-        if (RS.nodes > RS.nodeCap || RS.nodes > RS.sliceCap) { rsTimeoutStop(); return; }
-        const nt = RGE.nodeType[node];
-        const key0 = rsKey();
-        if (nt === 0) { rsTTStore(key0, INF, 0); RS.rPn = INF; RS.rDn = 0; return; }
-        if ((nt === 2 && rsHasWinWord(node)) || rsHasLoopWin(node)) { rsTTStore(key0, 0, INF); RS.rPn = 0; RS.rDn = INF; return; }
-
+        rsEnsureDepth(depth);
+        const cWid = RS.cWid[depth], cDest = RS.cDest[depth], cPn = RS.cPn[depth], cDn = RS.cDn[depth];
+        const cScore = RS.cScore[depth];
+        const pL = JD.pairLeft, used = RS.used;
+        const pOff = RGE.pairOff, pDest = RGE.pairDest, pWids = RGE.pairWids;
+        const z1 = RGE.z1, z2 = RGE.z2, zn1 = RGE.zn1, zn2 = RGE.zn2;
         const TT = RGE.TT, PACK = RGE.TT_PACK;
-        const zn1 = RGE.zn1, zn2 = RGE.zn2, z1 = RGE.z1, z2 = RGE.z2;
-        const baseH1 = RS.h1 ^ zn1[node], baseH2 = RS.h2 ^ zn2[node];
-        let TV = TT.get(key0);
-        let myPn, myDn;
-        let nc;
-        if (TV !== undefined) {
-          myPn = Math.floor(TV / PACK); myDn = TV - myPn * PACK;
-          if (myPn === 0 || myDn === 0) { RS.rPn = myPn; RS.rDn = myDn; return; }
-          if (myPn >= thPn || myDn >= thDn) { RS.rPn = myPn; RS.rDn = myDn; return; }
-          nc = rsExpand(node, depth, baseH1, baseH2);
-          if (nc > 0) {
-            // TT 값이 낡았을 수 있다(자식 TT 가 더 최신) → 자식 배열에서 다시 합산
-            myPn = INF; myDn = 0;
-            const cPnT = RS.cPn[depth], cDnT = RS.cDn[depth];
-            for (let i = 0; i < nc; i++) {
-              if (cDnT[i] < myPn) myPn = cDnT[i];
-              myDn += cPnT[i];
-              if (myDn > INF) myDn = INF;
+        let nc = 0;
+        for (let p = pOff[node], pEnd = pOff[node + 1]; p < pEnd; p++) {
+          if (pL[p] <= 0) continue;
+          const ws = pWids[p];
+          let wid = -1;
+          for (let i = 0; i < ws.length; i++) if (!used[ws[i]]) { wid = ws[i]; break; }
+          if (wid < 0) continue;
+          const dest = pDest[p];
+          const sd = jdLabel(dest);
+          let pn0, dn0, sc;
+          if (sd === 0) { pn0 = INF; dn0 = 0; sc = -1500000000; }
+          else if (sd === 2) { pn0 = 0; dn0 = INF; sc = 1500000000; }
+          else {
+            const chH1 = baseH1 ^ zn1[dest] ^ z1[wid];
+            const chH2 = baseH2 ^ zn2[dest] ^ z2[wid];
+            const ck = (((chH1 >>> 7) & 0x1FFFFFF) * 134217728) + ((chH2 >>> 5) & 0x7FFFFFF);
+            const tv = TT.get(ck);
+            if (tv !== undefined) {
+              const tp = Math.floor(tv / PACK);
+              const td2 = tv - tp * PACK;
+              pn0 = tp; dn0 = td2;
+              if (pn0 === 0) sc = 1500000000;
+              else if (dn0 === 0) sc = -1500000000;
+              else {
+                let est = dn0 >= INF ? 1400000000 : dn0 * 4096 + pn0;
+                if (est > 1400000000) est = 1400000000;
+                sc = est;
+              }
+            } else {
+              rsMoveHeur(wid, dest, p);
+              pn0 = HEUR.pn; dn0 = HEUR.dn; sc = HEUR.sc;
+              // 초깃값을 치환표에 기록 → 다음 확장 때 다시 계산하지 않는다 (탐색 진행 시 실제 값으로 덮어씀)
+              if (RGE.TT.size < RGE.TT_MAX) RGE.TT.set(ck, pn0 * PACK + dn0);
             }
           }
-        } else {
-          nc = rsExpand(node, depth, baseH1, baseH2);
-          if (nc === 0) {
-            // 루트 단어가 모두 소진된 음절: 사전 응수가 전부 즉시 공격이면 패배 확정(고갈 몰아넣기),
-            // 하나라도 버틸 수 있으면 사전 일반 단어로 빠져나가는 '미지' 잎 → 무승부(INF, INF)로 종결.
-            // (2026-12-30 2차: 예전엔 (1,1)을 돌려줘 부모가 같은 자식을 영원히 다시 부르는 고착이 있었다)
-            const ml = rsMassExhaustLoss(RGE.nodes[node]);
-            if (ml.loss) { rsTTStore(key0, RS.INF, 0); RS.rPn = RS.INF; RS.rDn = 0; return; }
-            rsTTStore(key0, RS.INF, RS.INF);
-            RS.rPn = RS.INF; RS.rDn = RS.INF; return;
-          }
-          myPn = INF; myDn = 0;
-          const cPn = RS.cPn[depth], cDn = RS.cDn[depth];
-          for (let i = 0; i < nc; i++) {
-            if (cDn[i] < myPn) myPn = cDn[i];
-            myDn += cPn[i];
-            if (myDn > INF) myDn = INF;
-          }
-          rsTTStore(key0, myPn, myDn);
+          cWid[nc] = wid; cDest[nc] = dest; cPn[nc] = pn0; cDn[nc] = dn0; cScore[nc] = sc;
+          nc++;
         }
-        if (nc === 0) {
-          const ml0 = rsMassExhaustLoss(RGE.nodes[node]);
-          if (ml0.loss) { rsTTStore(key0, RS.INF, 0); RS.rPn = RS.INF; RS.rDn = 0; return; }
-          rsTTStore(key0, RS.INF, RS.INF);
-          RS.rPn = RS.INF; RS.rDn = RS.INF; return;
-        }
-
-        const widA = RS.cWid[depth], destA = RS.cDest[depth], pnA = RS.cPn[depth], dnA = RS.cDn[depth], scA = RS.cScore[depth];
-        // 무브 오더링 (점수 오름차순: 즉시 승리 → 상대 안전 응수 적고 위협 적은 수 → 즉시 패배)
+        // 무브 오더링 (점수 오름차순)
         for (let i = 1; i < nc; i++) {
-          const tw = widA[i], td3 = destA[i], tpn = pnA[i], tdn = dnA[i], ts = scA[i];
+          const tw = cWid[i], td3 = cDest[i], tpn = cPn[i], tdn = cDn[i], ts = cScore[i];
           let j = i - 1;
-          while (j >= 0 && scA[j] > ts) {
-            widA[j + 1] = widA[j]; destA[j + 1] = destA[j]; pnA[j + 1] = pnA[j]; dnA[j + 1] = dnA[j]; scA[j + 1] = scA[j];
+          while (j >= 0 && cScore[j] > ts) {
+            cWid[j + 1] = cWid[j]; cDest[j + 1] = cDest[j]; cPn[j + 1] = cPn[j]; cDn[j + 1] = cDn[j]; cScore[j + 1] = cScore[j];
             j--;
           }
-          widA[j + 1] = tw; destA[j + 1] = td3; pnA[j + 1] = tpn; dnA[j + 1] = tdn; scA[j + 1] = ts;
+          cWid[j + 1] = tw; cDest[j + 1] = td3; cPn[j + 1] = tpn; cDn[j + 1] = tdn; cScore[j + 1] = ts;
         }
-
-        let guard = 0;
-        let stall = 0;
-        while (myPn < thPn && myDn < thDn) {
-          if (++guard > 100000) break;
-          let bestI = 0, bestDn = dnA[0], secondDn = INF;
-          for (let i = 1; i < nc; i++) {
-            const v = dnA[i];
-            if (v < bestDn) { secondDn = bestDn; bestDn = v; bestI = i; }
-            else if (v < secondDn) secondDn = v;
-          }
-          // 자식이 모두 무승부(INF)면 더 증명할 것이 없다.
-          if (bestDn >= INF) break;
-          // 무승부 자식이 있으면 myDn=INF(반증 불가) → pn 임계값만 건다(무한 - 무한 방지).
-          let cThPn = (myDn >= INF) ? INF : thDn - (myDn - pnA[bestI]);
-          if (cThPn > INF) cThPn = INF;
-          let cThDn = (secondDn >= INF) ? thPn : secondDn + 1;
-          if (cThDn > thPn) cThDn = thPn;
-          if (cThDn > INF) cThDn = INF;
-          const wid = widA[bestI], dest = destA[bestI];
-          const prevPn = pnA[bestI], prevDn = dnA[bestI];
-          // 이동: 해시(노드·단어) 갱신 + 단어 소비
-          RS.h1 = baseH1 ^ zn1[dest] ^ z1[wid];
-          RS.h2 = baseH2 ^ zn2[dest] ^ z2[wid];
-          rsApply(wid);
-          rsSolve(dest, depth + 1, cThPn, cThDn);
-          rsUndo(wid);
-          RS.h1 = baseH1 ^ zn1[node];
-          RS.h2 = baseH2 ^ zn2[node];
-          if (RS.timedOut) { RS.rPn = myPn; RS.rDn = myDn; return; }
-          const nPn = RS.rPn, nDn = RS.rDn;
-          pnA[bestI] = nPn; dnA[bestI] = nDn;
-          if (nPn === 0) scA[bestI] = 1000000;
-          else if (nDn === 0) scA[bestI] = -1000000;
-          let newPn = INF, newDn = 0;
-          for (let i = 0; i < nc; i++) {
-            if (dnA[i] < newPn) newPn = dnA[i];
-            newDn += pnA[i];
-            if (newDn > INF) newDn = INF;
-          }
-          if (newPn === myPn && newDn === myDn && nPn === prevPn && nDn === prevDn) {
-            // 변화 없는 재방문: 같은 임계값으로 다시 불러도 진전이 없다 → 고착으로 보고 탈출
-            if (++stall > 8) break;
-          } else stall = 0;
-          myPn = newPn; myDn = newDn;
-          rsTTStore(key0, myPn, myDn);
-        }
-        if (!RS.timedOut && myDn === 0) {
-          // 패배 확정: 루트 단어만 소진된 경우에도 사전의 일반 단어로 버틸 수 있다면
-          // (사전 전체 응수 중 하나라도 상대 즉시 공격으로 이어지지 않으면) 패배가 아니다.
-          const mlEnd = rsMassExhaustLoss(RGE.nodes[node]);
-          if (!mlEnd.loss) myDn = 1;
-        }
-        if (!RS.timedOut) rsTTStore(key0, myPn, myDn);
-        RS.rPn = myPn; RS.rDn = myDn;
+        return nc;
       }
 
-      // 루트 df-pn 루프: 루트 후보 전체(안전 갈래·남은 루트 순 정렬)를 대상으로
-      // min-dn 자식을 골라 임계값을 넘겨 가며 증명을 확장한다.
-      function rsStepRoot() {
-        const INF = RS.INF;
-        const rc = RS.rootCount;
-        const rPn = RS.rootPn, rDn = RS.rootDn;
-        let rootPn = RS.rootPnVal, rootDn = RS.rootDnVal;
-        let guard = 0;
-        let stallRoot = 0;
-        while (rootPn > 0 && rootPn < INF && rootDn > 0 && !RS.timedOut) {
-          if (++guard > 100000) break;
-          let bestI = 0, bestDn = rDn[0], secondDn = INF;
-          for (let i = 1; i < rc; i++) {
-            const v = rDn[i];
-            if (v < bestDn) { secondDn = bestDn; bestDn = v; bestI = i; }
-            else if (v < secondDn) secondDn = v;
+      // df-pn (negamax 증명수) — 명시적 스택 반복 버전 (QuickJS·브라우저 모두 깊이 제한 없이 탐색)
+      //  · 이끼식 집계: pn = min 자식.dn · dn = max 자식.pn + (열린 자식 수 − 1)
+      //  · 자식 문턱: pn 은 thDn − (열린 자식 − 1), dn 은 min(thPn, 둘째 dn × 1.25)
+      //  · 판별(JD)로 확정된 국면은 자식을 만들지 않고 (0,∞)/(∞,0) 으로 끝낸다.
+      const RS_FRAMES = [];
+      function rsSolve(node0, depth0, thPn0, thDn0) {
+        const INF = RS.INF, UNB = RS.UNB;
+        let sp = 0;
+        let node = node0, depth = depth0, thPn = thPn0, thDn = thDn0;
+        let resPn = 0, resDn = 0;
+        let cur = null;
+        for (;;) {
+          if (cur === null) {
+            // ===== 노드 진입 =====
+            RS.nodes++;
+            if ((RS.nodes & 255) === 0) {
+              if ((RS.nodes & 65535) === 0 || !RS.calibrated) rsCalibrate();
+              const now = performance.now();
+              if (RS.nodes >= RS.nodeCap || RS.nodes >= RS.sliceCap || now >= RS.deadline || now >= RS.sliceDeadline) {
+                RS.timedOut = true;
+                for (let k = sp - 1; k >= 0; k--) rsUndo(RS_FRAMES[k].wid);
+                return;
+              }
+            }
+            if (RS.nodes > RS.nodeCap || RS.nodes > RS.sliceCap) {
+              RS.timedOut = true;
+              for (let k = sp - 1; k >= 0; k--) rsUndo(RS_FRAMES[k].wid);
+              return;
+            }
+            const key0 = rsKey();
+            const jst = jdLabel(node);
+            if (jst === 0) { rsTTStore(key0, INF, 0); resPn = INF; resDn = 0; }
+            else if (jst === 2) { rsTTStore(key0, 0, INF); resPn = 0; resDn = INF; }
+            else {
+              const baseH1 = RS.h1 ^ RGE.zn1[node], baseH2 = RS.h2 ^ RGE.zn2[node];
+              const TV = RGE.TT.get(key0);
+              let skipped = false;
+              if (TV !== undefined) {
+                const tp0 = Math.floor(TV / RGE.TT_PACK);
+                const td0 = TV - tp0 * RGE.TT_PACK;
+                if (tp0 === 0 || td0 === 0 || tp0 >= thPn || td0 >= thDn) { resPn = tp0; resDn = td0; skipped = true; }
+              }
+              if (!skipped) {
+                const nc = rsExpand(node, depth, baseH1, baseH2);
+                if (nc === 0) {
+                  rsTTStore(key0, INF, INF); resPn = INF; resDn = INF;
+                } else {
+                  const pnA = RS.cPn[depth], dnA = RS.cDn[depth];
+                  let minDn = INF, maxPn = 0, open = 0;
+                  for (let i = 0; i < nc; i++) {
+                    const p = pnA[i], d = dnA[i];
+                    if (d < minDn) minDn = d;
+                    if (p > 0) { open++; if (p > maxPn) maxPn = p; }
+                  }
+                  const myPn = minDn;
+                  const myDn = open === 0 ? 0 : Math.min(INF, maxPn + open - 1);
+                  rsTTStore(key0, myPn, myDn);
+                  if (myPn === 0 || myDn === 0) { resPn = myPn; resDn = myDn; }
+                  else {
+                    let fr = RS_FRAMES[sp];
+                    if (!fr) { fr = RS_FRAMES[sp] = { node: 0, depth: 0, thPn: 0, thDn: 0, nc: 0, myPn: 0, myDn: 0, open: 0, guard: 0, stall: 0, key0: 0, baseH1: 0, baseH2: 0, bestI: 0, wid: 0, prevPn: 0, prevDn: 0, phase: 0 }; }
+                    fr.node = node; fr.depth = depth; fr.thPn = thPn; fr.thDn = thDn; fr.nc = nc;
+                    fr.myPn = myPn; fr.myDn = myDn; fr.open = open; fr.guard = 0; fr.stall = 0;
+                    fr.key0 = key0; fr.baseH1 = baseH1; fr.baseH2 = baseH2; fr.phase = 0;
+                    cur = fr;
+                    continue;
+                  }
+                }
+              }
+            }
+            // 결과 확정 → 부모로 복귀
+            if (sp === 0) { RS.rPn = resPn; RS.rDn = resDn; return; }
+            sp--;
+            cur = RS_FRAMES[sp];
+            cur.phase = 1;
+            continue;
           }
-          if (bestDn >= INF) break; // 모든 루트 자식이 무승부(INF)
-          const prevRootPn = rPn[bestI], prevRootDn = rDn[bestI];
-          let cThPn = (rootDn >= INF) ? INF : INF - (rootDn - rPn[bestI]);
-          if (cThPn > INF) cThPn = INF;
-          let cThDn = (secondDn >= INF) ? INF : secondDn + 1;
-          if (cThDn > INF) cThDn = INF;
+
+          if (cur.phase === 1) {
+            // ===== 자식 복귀 처리 =====
+            cur.phase = 0;
+            const dd = cur.depth;
+            const pnA = RS.cPn[dd], dnA = RS.cDn[dd];
+            rsUndo(cur.wid);
+            RS.h1 = cur.baseH1 ^ RGE.zn1[cur.node];
+            RS.h2 = cur.baseH2 ^ RGE.zn2[cur.node];
+            if (RS.timedOut) {
+              for (let k = sp - 1; k >= 0; k--) rsUndo(RS_FRAMES[k].wid);
+              return;
+            }
+            const bestI = cur.bestI;
+            const nPn = resPn, nDn = resDn;
+            pnA[bestI] = nPn; dnA[bestI] = nDn;
+            let newPn = INF, newMax = 0, newOpen = 0;
+            for (let i = 0; i < cur.nc; i++) {
+              const p = pnA[i], d = dnA[i];
+              if (d < newPn) newPn = d;
+              if (p > 0) { newOpen++; if (p > newMax) newMax = p; }
+            }
+            const newDn = newOpen === 0 ? 0 : Math.min(INF, newMax + newOpen - 1);
+            if (newPn === cur.myPn && newDn === cur.myDn && nPn === cur.prevPn && nDn === cur.prevDn) {
+              if (++cur.stall > 1000000) { resPn = cur.myPn; resDn = cur.myDn; cur = null; if (sp === 0) { RS.rPn = resPn; RS.rDn = resDn; return; } sp--; cur = RS_FRAMES[sp]; cur.phase = 1; continue; }
+            } else cur.stall = 0;
+            cur.myPn = newPn; cur.myDn = newDn; cur.open = newOpen;
+            rsTTStore(cur.key0, cur.myPn, cur.myDn);
+            if (cur.myPn === 0 || cur.myDn === 0) { resPn = cur.myPn; resDn = cur.myDn; cur = null; if (sp === 0) { RS.rPn = resPn; RS.rDn = resDn; return; } sp--; cur = RS_FRAMES[sp]; cur.phase = 1; continue; }
+          }
+
+          // ===== 프레임 루프 머리 (이끼 df-pn 의사코드 그대로) =====
+          {
+            const dd = cur.depth;
+            const pnA = RS.cPn[dd], dnA = RS.cDn[dd];
+            let done = false;
+            if (++cur.guard > 100000) done = true;
+            let pn = INF, maxPn = 0, openN = 0, bestI = -1, bestDn = INF, d2 = INF;
+            for (let i = 0; i < cur.nc; i++) {
+              const p = pnA[i], d = dnA[i];
+              if (d < pn) pn = d;
+              if (p > 0) { openN++; if (p > maxPn) maxPn = p; }
+              if (d < bestDn) { d2 = bestDn; bestDn = d; bestI = i; }
+              else if (d < d2) d2 = d;
+            }
+            const dn = openN === 0 ? 0 : Math.min(INF, maxPn + openN - 1);
+            cur.myPn = pn; cur.myDn = dn; cur.open = openN;
+            if (!done && (pn <= 0 || dn <= 0)) done = true;
+            if (!done && (pn >= cur.thPn || dn >= cur.thDn)) done = true;
+            let cThPn = 0, cThDn = 0;
+            if (!done) {
+              if (bestI >= 0 && bestDn < INF) {
+                // 표준 자식 문턱: pn 은 thDn − (열린 자식 − 1), dn 은 min(thPn, 둘째 dn × 1.25)
+                cThDn = (d2 >= INF) ? cur.thPn : Math.min(cur.thPn, Math.floor(d2 * 1.25) + 1);
+                if (cThDn > UNB) cThDn = UNB;
+                if (cur.thDn >= UNB) cThPn = UNB;
+                else { cThPn = cur.thDn - (openN - 1); if (cThPn < 1) done = true; else if (cThPn > UNB) cThPn = UNB; }
+              } else {
+                // dn 이 유한한 열린 자식이 없다: pn 이 가장 작은 열린 자식을 닫아 본다
+                if (dn >= INF) done = true;
+                else {
+                  let minPn = INF, secondPn = INF;
+                  for (let i = 0; i < cur.nc; i++) {
+                    const p = pnA[i]; if (p <= 0 || p >= INF) continue;
+                    if (p < minPn) { secondPn = minPn; minPn = p; bestI = i; }
+                    else if (p < secondPn) secondPn = p;
+                  }
+                  if (bestI < 0) done = true;
+                  else {
+                    cThPn = (secondPn >= INF) ? UNB : Math.min(UNB, Math.max(minPn + 1, Math.floor(secondPn * 1.25) + 1));
+                    if (cur.thDn < UNB) {
+                      const lim = cur.thDn - (openN - 1);
+                      if (lim < 1) done = true;
+                      else if (cThPn > lim) cThPn = lim;
+                    }
+                    cThDn = UNB;
+                  }
+                }
+              }
+            }
+            if (done) {
+              rsTTStore(cur.key0, cur.myPn, cur.myDn);
+              resPn = cur.myPn; resDn = cur.myDn; cur = null;
+              if (sp === 0) { RS.rPn = resPn; RS.rDn = resDn; return; }
+              sp--; cur = RS_FRAMES[sp]; cur.phase = 1;
+              continue;
+            }
+            const wid = RS.cWid[dd][bestI], dest = RS.cDest[dd][bestI];
+            cur.bestI = bestI; cur.wid = wid;
+            cur.prevPn = pnA[bestI]; cur.prevDn = dnA[bestI];
+            RS.h1 = cur.baseH1 ^ RGE.zn1[dest] ^ RGE.z1[wid];
+            RS.h2 = cur.baseH2 ^ RGE.zn2[dest] ^ RGE.z2[wid];
+            rsApply(wid);
+            sp++;
+            node = dest; depth = dd + 1; thPn = cThPn; thDn = cThDn;
+            cur = null;
+            continue;
+          }
+        }
+      }
+
+      // 루트 df-pn 루프 (이끼 다중 루트 방식)
+      function rsStepRoot() {
+        const INF = RS.INF, UNB = RS.UNB, rc = RS.rootCount;
+        const rPn = RS.rootPn, rDn = RS.rootDn;
+        let guard = 0, stallRoot = 0;
+        RS.noProgress = false;
+        while (!RS.timedOut) {
+          if (++guard > 400000) break;
+          let rootPn = INF, maxPn = 0, open = 0;
+          for (let i = 0; i < rc; i++) {
+            const d = rDn[i]; if (d < rootPn) rootPn = d;
+            const p = rPn[i]; if (p > 0) { open++; if (p > maxPn) maxPn = p; }
+          }
+          const rootDn = open === 0 ? 0 : Math.min(INF, maxPn + open - 1);
+          RS.rootPnVal = rootPn; RS.rootDnVal = rootDn;
+          if (rootPn === 0 || rootDn === 0) break;
+          let bestI = -1, bestKey = INF, secondKey = INF;
+          for (let i = 0; i < rc; i++) {
+            if (rPn[i] <= 0) continue;
+            const p = rPn[i], d = rDn[i];
+            const key = p < d ? p : d;
+            if (key >= INF) continue;
+            if (key < bestKey) { secondKey = bestKey; bestKey = key; bestI = i; }
+            else if (key < secondKey) secondKey = key;
+          }
+          if (bestI < 0) { RS.noProgress = true; break; }
+          const lim = secondKey >= INF ? UNB : Math.min(UNB, Math.floor(secondKey * 1.25) + 1);
+          const bound = lim > bestKey ? lim : (bestKey + 1 < UNB ? bestKey + 1 : UNB);
+          let thPn, thDn;
+          if (rDn[bestI] <= rPn[bestI]) { thDn = bound; thPn = UNB; }
+          else { thPn = bound; thDn = UNB; }
+          const prevPn = rPn[bestI], prevDn = rDn[bestI];
           const wid = RS.rootWid[bestI], dest = RS.rootDest[bestI];
           const h1base = RS.h1 ^ RGE.zn1[RS.startNode], h2base = RS.h2 ^ RGE.zn2[RS.startNode];
           RS.h1 = h1base ^ RGE.zn1[dest] ^ RGE.z1[wid];
           RS.h2 = h2base ^ RGE.zn2[dest] ^ RGE.z2[wid];
           rsApply(wid);
-          rsSolve(dest, 0, cThPn, cThDn);
+          rsSolve(dest, 0, thPn, thDn);
           rsUndo(wid);
           RS.h1 = h1base ^ RGE.zn1[RS.startNode];
           RS.h2 = h2base ^ RGE.zn2[RS.startNode];
           if (RS.timedOut) break;
           rPn[bestI] = RS.rPn; rDn[bestI] = RS.rDn;
-          if (RS.rPn === prevRootPn && RS.rDn === prevRootDn) { if (++stallRoot > 8) break; } else stallRoot = 0;
-          let nRootPn = INF, nRootDn = 0;
-          for (let i = 0; i < rc; i++) {
-            if (rDn[i] < nRootPn) nRootPn = rDn[i];
-            nRootDn += rPn[i];
-            if (nRootDn > INF) nRootDn = INF;
-          }
-          rootPn = nRootPn; rootDn = nRootDn;
+          if (RS.rPn === prevPn && RS.rDn === prevDn) { if (++stallRoot > 24) { RS.noProgress = true; break; } } else stallRoot = 0;
         }
-        RS.rootPnVal = rootPn; RS.rootDnVal = rootDn;
+        let rootPn = INF, maxPn = 0, open = 0;
+        for (let i = 0; i < rc; i++) {
+          const d = rDn[i]; if (d < rootPn) rootPn = d;
+          const p = rPn[i]; if (p > 0) { open++; if (p > maxPn) maxPn = p; }
+        }
+        RS.rootPnVal = rootPn;
+        RS.rootDnVal = open === 0 ? 0 : Math.min(INF, maxPn + open - 1);
       }
 
       // ======================================================================
@@ -3048,6 +3645,10 @@
         RS.usedSet = new Set(usedSet || []);
         for (let wid = 0; wid < RGE.widCount; wid++) if (RS.used[wid]) RS.usedSet.add(RGE.wordStr[wid]);
         RS.h1 = h1; RS.h2 = h2; RS.startNode = startNode;
+        // [4차] 증분 동적 판별 초기화 (루트 usedSet 기준 1회 전파)
+        JD.active = false;
+        jdInit();
+        JD.active = true;
         RS.nodes = 0; RS.timedOut = false; RS.calibrated = false; RS.stampGen = 0;
         const bms = budgetMs > 0 ? budgetMs : 2800;
         RS.budgetMs = bms;
@@ -3067,6 +3668,7 @@
         RS.rootMeta = new Array(n);
         RS.rootCount = n;
         const TT = RGE.TT, PACK = RGE.TT_PACK;
+        RS.rootPair = new Int32Array(n);
         for (let i = 0; i < n; i++) {
           const sc = setup.rootScored[i];
           const wid = RGE.wordId[sc.e.word];
@@ -3074,9 +3676,10 @@
           if (dest === undefined) dest = 0;
           RS.rootWid[i] = wid; RS.rootDest[i] = dest;
           let pn0 = 1, dn0 = 1;
-          const dt = RGE.nodeType[dest];
+          const jl = jdLabel(dest);
           if (sc.e.isLoop) { pn0 = RGE.INF; dn0 = 0; }
-          else if (dt === 0) { pn0 = RGE.INF; dn0 = 0; }
+          else if (jl === 0) { pn0 = RGE.INF; dn0 = 0; }
+          else if (jl === 2) { pn0 = 0; dn0 = RGE.INF; }
           else {
             const chH1 = h1 ^ RGE.zn1[dest] ^ RGE.z1[wid];
             const chH2 = h2 ^ RGE.zn2[dest] ^ RGE.z2[wid];
@@ -3085,10 +3688,22 @@
             if (tv !== undefined) {
               const tp = Math.floor(tv / PACK);
               pn0 = tp; dn0 = tv - tp * PACK;
+            } else {
+              // 루트 후보의 (첫 음절 → dest) 쌍 찾기 → 이끼식 초깃값
+              let pidx = -1;
+              const fc = sc.e.word[0];
+              for (let p = RGE.pairOff[startNode], pEnd = RGE.pairOff[startNode + 1]; p < pEnd; p++) {
+                if (RGE.pairDest[p] === dest && RGE.pairFirst[p] === fc) { pidx = p; break; }
+              }
+              if (pidx >= 0) {
+                rsMoveHeur(wid, dest, pidx);
+                pn0 = HEUR.pn; dn0 = HEUR.dn;
+                RS.rootPair[i] = pidx;
+              }
             }
           }
           RS.rootPn[i] = pn0; RS.rootDn[i] = dn0;
-          RS.rootMeta[i] = { word: sc.e.word, destSyl: sc.e.dest, safe: sc.safe, routeLeft: sc.routeLeft, replyDests: sc.replyDests, fdSafe: sc.fdSafe, mySafeMin: sc.mySafeMin };
+          RS.rootMeta[i] = { word: sc.e.word, destSyl: sc.e.dest, safe: sc.safe, routeLeft: sc.routeLeft, replyDests: sc.replyDests, fdSafe: sc.fdSafe, mySafeMin: sc.mySafeMin, idx: sc.idx };
         }
         let rootPn = RGE.INF, rootDn = 0;
         for (let i = 0; i < n; i++) {
@@ -3097,6 +3712,7 @@
           if (rootDn > RGE.INF) rootDn = RGE.INF;
         }
         RS.rootPnVal = rootPn; RS.rootDnVal = rootDn;
+        RS.noProgress = false;
         return { done: false };
       }
 
@@ -3115,7 +3731,7 @@
         const elapsed = performance.now() - RS.t0;
         const budgetOut = RS.nodes >= RS.nodeCap || (elapsed > 0 && elapsed >= RS.budgetMs);
         return {
-          done: provenWin || provenLoss || budgetOut,
+          done: provenWin || provenLoss || budgetOut || !!RS.noProgress,
           provenWin: provenWin, provenLoss: provenLoss,
           nodes: RS.nodes, elapsedMs: elapsed
         };
@@ -3160,13 +3776,14 @@
           if (pn >= INF && dn >= INF) est = 0.5;                            // 둘 다 INF: 무승부
           else if (pn >= INF) est = 0.5 + 0.5 * (INFK / (INFK + dn));      // 상대 승리 증명 불가(내가 최소 무승부) — dn 이 작을수록 내 승리 쪽
           else if (dn >= INF) est = 0.5 - 0.5 * (INFK / (INFK + pn));      // 내 승리 증명 불가 — pn 이 작을수록 상대 우세
-          else est = pn / (pn + dn);                                        // 미증명: 내 승리 추정 = pn/(pn+dn) (자식=상대 차례 노드)
+          else est = dn / (pn + dn);                                        // 미증명: 내 승리 추정 = dn/(pn+dn) (자식=상대 차례 노드: dn=상대 필패 증명수)
           const fds = (m.fdSafe === undefined || m.fdSafe === null) ? m.safe : m.fdSafe;
           const surv = Math.min(1, (m.mySafeMin || 0) / 8);
           return est - ALPHA * fds + BETA * surv;
         }
         candIdx.sort(function (a, b) {
-          return (unprovenScore(b) - unprovenScore(a)) || (meta[a].safe - meta[b].safe) || (meta[a].routeLeft - meta[b].routeLeft) || (meta[a].replyDests - meta[b].replyDests);
+          const qa = Math.round(unprovenScore(a) * 100), qb = Math.round(unprovenScore(b) * 100);
+          return (qb - qa) || (meta[a].safe - meta[b].safe) || (meta[a].routeLeft - meta[b].routeLeft) || (meta[a].replyDests - meta[b].replyDests) || (meta[a].idx - meta[b].idx);
         });
         const bi = candIdx[0];
         const m = meta[bi];
