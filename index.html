@@ -1910,7 +1910,9 @@
         DEST_EDGES[ch] = Object.keys(byD).map((d) => ({ dest: d, words: byD[d] }));
       }
 
-      function getAvailableEdges(ch, usedSet) {
+      // limit: 돌려줄 갈래 수 상한 (0·생략이면 전부).
+      //  · 상대 차례(depth 1)에서는 상대 응수를 하나라도 빠뜨리면 거짓 승리가 되므로 상한 없이 전부 본다.
+      function getAvailableEdges(ch, usedSet, limit) {
         const alt = getDueum(ch);
         const chars = alt ? [ch, alt] : [ch];
 
@@ -1950,7 +1952,114 @@
             }
           }
         }
-        return Object.values(merged).slice(0, 24);
+        const allEdges = Object.values(merged);
+        return (limit && allEdges.length > limit) ? allEdges.slice(0, limit) : allEdges;
+      }
+
+      // ---- 고갈(exhaustion) 몰아넣기 판정 도우미 ----
+      // IKKI_ATTACK에서 깊이 QUICK_ATTACK_DEPTH 이하인 공격 단어만 따로 모아 둔다(즉시 승리 판정용).
+      const QUICK_ATTACK_DEPTH = 4;
+      const QUICK_ATTACK_WORDS = Object.create(null);
+      for (const ch in IKKI_ATTACK) {
+        const infos = IKKI_ATTACK[ch] || [];
+        let arr = null;
+        for (let i = 0; i < infos.length; i++) {
+          if (infos[i][0] > QUICK_ATTACK_DEPTH) continue;
+          const words = infos[i][1] || [];
+          for (let j = 0; j < words.length; j++) {
+            if (!arr) arr = [];
+            arr.push(words[j]);
+          }
+        }
+        if (arr) QUICK_ATTACK_WORDS[ch] = arr;
+      }
+
+      // ch로 차례가 넘어온 쪽이 그 음절에서 곧바로 이길 수 있는지
+      // (필수 공격 단어 또는 깊이 4 이하 공격 단어가 아직 안 쓴 채로 남아 있음)
+      function hasQuickAttackWin(ch, usedSet) {
+        const mw1 = IKKI_MUST_ATTACK[ch];
+        if (mw1 && !usedSet.has(mw1)) return true;
+        const alt = getDueum(ch);
+        const c2 = alt && alt !== ch ? alt : null;
+        if (c2) {
+          const mw2 = IKKI_MUST_ATTACK[c2];
+          if (mw2 && !usedSet.has(mw2)) return true;
+        }
+        let ws = QUICK_ATTACK_WORDS[ch];
+        if (ws) for (let i = 0; i < ws.length; i++) if (!usedSet.has(ws[i])) return true;
+        if (c2) {
+          ws = QUICK_ATTACK_WORDS[c2];
+          if (ws) for (let i = 0; i < ws.length; i++) if (!usedSet.has(ws[i])) return true;
+        }
+        return false;
+      }
+
+      // 상대 차례 음절 s에서 상대가 이을 수 있는 응수 갈래(끝 음절 기준) 통계.
+      // getAvailableEdges와 같은 규칙(루트/희귀루트/돌림 단어가 남아 있으면 그 단어들만)을 쓴다.
+      //  · dests : 서로 다른 응수 갈래 수
+      //  · safe  : 그중 내가 곧바로 이길 수 없는(=상대가 버틸 수 있는) 갈래 수
+      //  · routeLeft : 상대의 남은 루트·희귀루트·돌림 단어 수
+      // safe가 0이면 상대가 어떤 응수를 해도 내 즉시 공격으로 이어지는 '고갈 몰아넣기' 수다.
+      function oppReplyPressure(s, usedSet) {
+        const alt = getDueum(s);
+        const chars = alt && alt !== s ? [s, alt] : [s];
+        const seen = Object.create(null);
+        const dests = [];
+        let routeLeft = 0;
+        for (let ci = 0; ci < chars.length; ci++) {
+          const c = chars[ci];
+          const tables = [IKKI_ROUTE[c], IKKI_RARE_ROUTE[c], IKKI_LOOP[c]];
+          for (let ti = 0; ti < tables.length; ti++) {
+            const ws = tables[ti];
+            if (!ws) continue;
+            for (let i = 0; i < ws.length; i++) {
+              const w = ws[i];
+              if (usedSet.has(w)) continue;
+              routeLeft++;
+              const d = w[w.length - 1];
+              if (!seen[d]) { seen[d] = true; dests.push(d); }
+            }
+          }
+        }
+        if (routeLeft === 0) {
+          for (let ci = 0; ci < chars.length; ci++) {
+            const arr = DEST_EDGES[chars[ci]] || [];
+            for (let i = 0; i < arr.length; i++) {
+              const e = arr[i];
+              if (seen[e.dest]) continue;
+              for (let j = 0; j < e.words.length; j++) {
+                if (!usedSet.has(e.words[j])) { seen[e.dest] = true; dests.push(e.dest); break; }
+              }
+            }
+          }
+        }
+        let safe = 0;
+        for (let i = 0; i < dests.length; i++) {
+          if (!hasQuickAttackWin(dests[i], usedSet)) safe++;
+        }
+        return { dests: dests.length, safe: safe, routeLeft: routeLeft };
+      }
+
+      // '고갈 몰아넣기' 검증: 이 수(edge.word)를 둔 뒤 상대가 이을 수 있는 모든 단어(사전 전체, 두음법칙 포함)의
+      // 끝 음절마다 내 즉시 공격 승리가 남아 있는지 확인한다. 버틸 수 있는 응수가 하나라도 있으면 false.
+      function verifyExhaustionWin(edge, usedSet) {
+        const s = edge.dest;
+        const alt = getDueum(s);
+        const chars = alt && alt !== s ? [s, alt] : [s];
+        let replies = 0;
+        for (let ci = 0; ci < chars.length; ci++) {
+          const arr = BY_FIRST[chars[ci]] || [];
+          for (let i = 0; i < arr.length; i++) {
+            const w2 = arr[i];
+            if (usedSet.has(w2)) continue;
+            replies++;
+            usedSet.add(w2);
+            const ok = hasQuickAttackWin(w2[w2.length - 1], usedSet);
+            usedSet.delete(w2);
+            if (!ok) return { win: false, replies: replies };
+          }
+        }
+        return { win: replies > 0, replies: replies };
       }
 
       // Real-time df-pn (Proof-Number Search) for route & hard battles
@@ -1981,7 +2090,9 @@
             return { pn: 1, dn: 1 };
           }
 
-          const edges = getAvailableEdges(ch, usedSet);
+          // depth 1 = 상대 차례(내가 둔 수에 대한 상대 응수): 상대 응수는 하나도 빠뜨리면 안 되므로 상한 없이 전부.
+          // depth 2 이상 = 탐색 예산 보호를 위해 예전처럼 앞쪽 24갈래만 본다(기존 근사 유지).
+          const edges = getAvailableEdges(ch, usedSet, depth === 1 ? 0 : 24);
           if (edges.length === 0) {
             return { pn: INF, dn: 0 };
           }
@@ -2039,10 +2150,39 @@
         const rootEdges = getAvailableEdges(startChar, rootSet);
         if (rootEdges.length === 0) return null;
 
-        const rootChildren = rootEdges.slice(0, 24).map((e) => ({
-          edge: e,
+        // 루트 후보 전체를 '고갈 몰아넣기' 순으로 평가한다 (예전처럼 사전 순 앞 24개만 남기지 않는다).
+        //  · safe(상대가 버틸 수 있는 응수 갈래)가 0이면 어떤 응수에도 내 즉시 공격이 열리는 수 → 맨 앞
+        //  · 그다음 safe가 적은 수 → 상대 응수 갈래가 적은 수 순
+        const rootScored = rootEdges.map((e, idx) => {
+          rootSet.add(e.word);
+          const pr = oppReplyPressure(e.dest, rootSet);
+          rootSet.delete(e.word);
+          return { e: e, idx: idx, safe: pr.safe, replyDests: pr.dests, routeLeft: pr.routeLeft };
+        });
+        rootScored.sort((a, b) => (a.safe - b.safe) || (a.replyDests - b.replyDests) || (a.idx - b.idx));
+
+        // '고갈 몰아넣기' 즉시 필승: 상대의 남은 루트·돌림 단어가 소진돼 모든 응수가 내 즉시 공격으로 이어지면
+        // 탐색 없이 바로 필승 확정한다 (safe === 0인 후보부터 사전 전체 응수로 확인).
+        for (let i = 0; i < rootScored.length && rootScored[i].safe === 0; i++) {
+          const cand = rootScored[i];
+          rootSet.add(cand.e.word);
+          const chk = verifyExhaustionWin(cand.e, rootSet);
+          rootSet.delete(cand.e.word);
+          if (chk.win) {
+            return {
+              word: cand.e.word,
+              note: `df-pn 고갈 필승! (상대 응수 ${chk.replies}개 전부 즉시 공격)`,
+              reason: { kind: "dfpn-win", nodes: chk.replies, rootEdges: rootEdges.length, pn: 0, dn: INF, dest: cand.e.dest, replyDests: cand.replyDests, safeReplies: 0, routeLeft: cand.routeLeft, exhausted: true, replies: chk.replies }
+            };
+          }
+        }
+
+        const rootChildren = rootScored.map((x) => ({
+          edge: x.e,
           pn: 1,
-          dn: 1
+          dn: 1,
+          safe: x.safe,
+          replyDests: x.replyDests
         }));
 
         let rootPn = 1;
@@ -2087,7 +2227,7 @@
           return {
             word: wins[0].edge.word,
             note: `df-pn 필승 증명! (${nodes}국면 탐색)`,
-            reason: { kind: "dfpn-win", nodes, rootEdges: rootEdges.length, pn: wins[0].pn, dn: wins[0].dn }
+            reason: { kind: "dfpn-win", nodes, rootEdges: rootEdges.length, pn: wins[0].pn, dn: wins[0].dn, dest: wins[0].edge.dest, replyDests: wins[0].replyDests, safeReplies: wins[0].safe }
           };
         }
 
@@ -2102,7 +2242,7 @@
           return {
             word: best.edge.word,
             note: `df-pn 최선 수 (${nodes}국면 · pn ${best.pn} / dn ${best.dn})`,
-            reason: { kind: "dfpn-best", nodes, rootEdges: rootEdges.length, pn: best.pn, dn: best.dn }
+            reason: { kind: "dfpn-best", nodes, rootEdges: rootEdges.length, pn: best.pn, dn: best.dn, dest: best.edge.dest, replyDests: best.replyDests, safeReplies: best.safe }
           };
         }
 
@@ -2932,9 +3072,17 @@
                 reasonText = `직전 단어 '${userWord}'의 ${prevSylLabel} 쪽 공격 표에서 가장 빠른 승리는 ${reason.depth}수 승리 공격이었어요. 후보 ${reason.candTotal}개 중 ${reason.depth}수 승리 공격 단어 ${reason.wordCount}개에서 '${aiWord}'${coachJosa(aiWord, "을")} 골라 ${reason.depth}수 안에 끝낼 계획이에요.`;
               }
               break;
-            case "dfpn-win":
-              reasonText = `직전 단어 '${userWord}'의 ${prevSylLabel} 쪽은 공격·방어 표만으로 결론이 안 나는 루트 국면이었어요. 후보 ${prevCandCount}개 중 루트·희귀루트·돌림 갈래 ${reason.rootEdges}개를 놓고 실시간 df-pn 증명수 탐색으로 ${reason.nodes.toLocaleString()}국면을 살펴보니, '${aiWord}'${coachJosa(aiWord, "이")} 필승수임을 증명해서 골랐어요 (pn ${reason.pn >= 1e8 ? "∞" : reason.pn} / dn ${reason.dn}).`;
+            case "dfpn-win": {
+              if (reason.exhausted) {
+                const routePart = reason.routeLeft > 0
+                  ? `남은 루트·돌림 단어 ${reason.routeLeft}개까지 모두 내 공격으로 이어지고`
+                  : "남은 루트·희귀루트·돌림 단어가 모두 소진돼 있고";
+                reasonText = `직전 단어 '${userWord}'의 ${prevSylLabel} 쪽은 공격·방어 표만으로 결론이 안 나는 루트 국면이었어요. 후보 ${prevCandCount}개 중 루트·희귀루트·돌림 갈래 ${reason.rootEdges}개를 놓고 실시간 df-pn 탐색(${reason.nodes.toLocaleString()}국면)으로 확인해 보니, '${aiWord}'${coachJosa(aiWord, "을")} 내면 이어지는 '${reason.dest}' 쪽은 ${routePart}, 내가 이을 수 있는 단어 ${reason.replies}개가 전부 AI의 필수 공격·공격 승리로 이어져요. 그래서 '${aiWord}'${coachJosa(aiWord, "을")} 고갈 몰아넣기 필승수로 증명해서 골랐어요 (pn 0 / dn ∞).`;
+              } else {
+                reasonText = `직전 단어 '${userWord}'의 ${prevSylLabel} 쪽은 공격·방어 표만으로 결론이 안 나는 루트 국면이었어요. 후보 ${prevCandCount}개 중 루트·희귀루트·돌림 갈래 ${reason.rootEdges}개를 놓고 실시간 df-pn 증명수 탐색으로 ${reason.nodes.toLocaleString()}국면을 살펴보니, '${aiWord}'${coachJosa(aiWord, "이")} 필승수임을 증명해서 골랐어요 (pn 0 / dn ∞).`;
+              }
               break;
+            }
             case "dfpn-best":
               reasonText = `직전 단어 '${userWord}'의 ${prevSylLabel} 쪽에서 후보 ${prevCandCount}개 중 루트·희귀루트·돌림 갈래 ${reason.rootEdges}개로 실시간 df-pn 탐색(${reason.nodes.toLocaleString()}국면)을 해 봤지만 바로 필승인 수는 못 찾았어요. 대신 지지 않는 쪽으로 가장 기울어진 '${aiWord}'${coachJosa(aiWord, "을")} 골랐어요 (pn ${reason.pn >= 1e8 ? "∞" : reason.pn} / dn ${reason.dn}).`;
               break;
@@ -2976,6 +3124,10 @@
           if (myDefSyl) facts.push({ text: "수세 음절(방어 필요)", cls: "warn" });
         } else if (myReplies === 0) {
           facts.push({ text: "한방! 내가 이을 수 없음", cls: "warn" });
+        }
+
+        if (reason && reason.kind === "dfpn-win" && reason.exhausted) {
+          facts.push({ text: `고갈 몰아넣기: '${reason.dest}' 내 응수 ${reason.replies}개 전부 AI 즉시 공격 · 남은 루트 ${reason.routeLeft}개`, cls: "good" });
         }
 
         const next = coachAnalyzeNext(aiWord, usedAfter);
@@ -4854,6 +5006,20 @@
               return { turnNo: h.turnNo, userWord: h.userWord, aiWord: h.aiWord, aiChainIdx: h.aiChainIdx, reason: h.report.reasonText, facts: h.report.facts, next: h.report.next };
             })
           };
+        },
+        loadChain: function (words) {
+          coachSeq++;
+          coachChain = (words || []).map(function (w, i) {
+            const isMe = i % 2 === 0;
+            return { word: w, who: isMe ? "me" : "ai", name: isMe ? "나" : coachBotName(), dueum: false };
+          });
+          coachHistory = [];
+          coachViewIdx = -1;
+          coachTurn = "me";
+          coachFeedback.className = "feedback-msg";
+          coachFeedback.textContent = "";
+          refreshCoachUI();
+          return coachChain.length;
         },
         analyzeNext: function (prevWord, usedArr, rule) {
           const saved = coachRule;
