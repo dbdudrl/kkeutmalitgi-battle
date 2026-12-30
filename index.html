@@ -2128,13 +2128,13 @@
         z1: null, z2: null, zn1: null, zn2: null,
         TT: new Map(),
         TT_MAX: 600000,
-        TT_PACK: 16777216,
-        TT_CAP: 16777215,
+        TT_PACK: 67108864,
+        TT_CAP: 67108863,
         // 예산(ms)당 허용 국면 수 기본값 — 시계가 멈춘 환경(테스트)에서의 상한.
         // 실제 브라우저에서는 첫 15ms 뒤 측정한 초당 국면 수로 이 상한을 늘린다.
         FALLBACK_NODES_PER_MS: 60,
         HARD_CAP: 6000000,
-        INF: 100000000
+        INF: 50000000
       };
 
       function rgeNode(syl) {
@@ -2363,7 +2363,7 @@
         stampGen: 0,
         rPn: 0, rDn: 0,
         quickCache: Object.create(null),
-        INF: 100000000
+        INF: 50000000
       };
 
       function rsEnsureDepth(d) {
@@ -2581,12 +2581,26 @@
           if (myPn === 0 || myDn === 0) { RS.rPn = myPn; RS.rDn = myDn; return; }
           if (myPn >= thPn || myDn >= thDn) { RS.rPn = myPn; RS.rDn = myDn; return; }
           nc = rsExpand(node, depth, baseH1, baseH2);
+          if (nc > 0) {
+            // TT 값이 낡았을 수 있다(자식 TT 가 더 최신) → 자식 배열에서 다시 합산
+            myPn = INF; myDn = 0;
+            const cPnT = RS.cPn[depth], cDnT = RS.cDn[depth];
+            for (let i = 0; i < nc; i++) {
+              if (cDnT[i] < myPn) myPn = cDnT[i];
+              myDn += cPnT[i];
+              if (myDn > INF) myDn = INF;
+            }
+          }
         } else {
           nc = rsExpand(node, depth, baseH1, baseH2);
           if (nc === 0) {
+            // 루트 단어가 모두 소진된 음절: 사전 응수가 전부 즉시 공격이면 패배 확정(고갈 몰아넣기),
+            // 하나라도 버틸 수 있으면 사전 일반 단어로 빠져나가는 '미지' 잎 → 무승부(INF, INF)로 종결.
+            // (2026-12-30 2차: 예전엔 (1,1)을 돌려줘 부모가 같은 자식을 영원히 다시 부르는 고착이 있었다)
             const ml = rsMassExhaustLoss(RGE.nodes[node]);
-            if (ml.loss) { RS.rPn = RS.INF; RS.rDn = 0; return; }
-            RS.rPn = 1; RS.rDn = 1; return;
+            if (ml.loss) { rsTTStore(key0, RS.INF, 0); RS.rPn = RS.INF; RS.rDn = 0; return; }
+            rsTTStore(key0, RS.INF, RS.INF);
+            RS.rPn = RS.INF; RS.rDn = RS.INF; return;
           }
           myPn = INF; myDn = 0;
           const cPn = RS.cPn[depth], cDn = RS.cDn[depth];
@@ -2599,8 +2613,9 @@
         }
         if (nc === 0) {
           const ml0 = rsMassExhaustLoss(RGE.nodes[node]);
-          if (ml0.loss) { RS.rPn = RS.INF; RS.rDn = 0; return; }
-          RS.rPn = 1; RS.rDn = 1; return;
+          if (ml0.loss) { rsTTStore(key0, RS.INF, 0); RS.rPn = RS.INF; RS.rDn = 0; return; }
+          rsTTStore(key0, RS.INF, RS.INF);
+          RS.rPn = RS.INF; RS.rDn = RS.INF; return;
         }
 
         const widA = RS.cWid[depth], destA = RS.cDest[depth], pnA = RS.cPn[depth], dnA = RS.cDn[depth], scA = RS.cScore[depth];
@@ -2616,17 +2631,21 @@
         }
 
         let guard = 0;
+        let stall = 0;
         while (myPn < thPn && myDn < thDn) {
-          if (++guard > 200000) break;
+          if (++guard > 100000) break;
           let bestI = 0, bestDn = dnA[0], secondDn = INF;
           for (let i = 1; i < nc; i++) {
             const v = dnA[i];
             if (v < bestDn) { secondDn = bestDn; bestDn = v; bestI = i; }
             else if (v < secondDn) secondDn = v;
           }
-          let cThPn = thDn - (myDn - pnA[bestI]);
+          // 자식이 모두 무승부(INF)면 더 증명할 것이 없다.
+          if (bestDn >= INF) break;
+          // 무승부 자식이 있으면 myDn=INF(반증 불가) → pn 임계값만 건다(무한 - 무한 방지).
+          let cThPn = (myDn >= INF) ? INF : thDn - (myDn - pnA[bestI]);
           if (cThPn > INF) cThPn = INF;
-          let cThDn = secondDn + 1;
+          let cThDn = (secondDn >= INF) ? thPn : secondDn + 1;
           if (cThDn > thPn) cThDn = thPn;
           if (cThDn > INF) cThDn = INF;
           const wid = widA[bestI], dest = destA[bestI];
@@ -2651,9 +2670,9 @@
             if (newDn > INF) newDn = INF;
           }
           if (newPn === myPn && newDn === myDn && nPn === prevPn && nDn === prevDn) {
-            // 변화 없는 재방문(임계값 도달) — 무한 루프 방지
-            if (++guard > 200000) break;
-          }
+            // 변화 없는 재방문: 같은 임계값으로 다시 불러도 진전이 없다 → 고착으로 보고 탈출
+            if (++stall > 8) break;
+          } else stall = 0;
           myPn = newPn; myDn = newDn;
           rsTTStore(key0, myPn, myDn);
         }
@@ -2675,17 +2694,20 @@
         const rPn = RS.rootPn, rDn = RS.rootDn;
         let rootPn = RS.rootPnVal, rootDn = RS.rootDnVal;
         let guard = 0;
-        while (rootPn > 0 && rootDn > 0 && !RS.timedOut) {
-          if (++guard > 200000) break;
+        let stallRoot = 0;
+        while (rootPn > 0 && rootPn < INF && rootDn > 0 && !RS.timedOut) {
+          if (++guard > 100000) break;
           let bestI = 0, bestDn = rDn[0], secondDn = INF;
           for (let i = 1; i < rc; i++) {
             const v = rDn[i];
             if (v < bestDn) { secondDn = bestDn; bestDn = v; bestI = i; }
             else if (v < secondDn) secondDn = v;
           }
-          let cThPn = INF - (rootDn - rPn[bestI]);
+          if (bestDn >= INF) break; // 모든 루트 자식이 무승부(INF)
+          const prevRootPn = rPn[bestI], prevRootDn = rDn[bestI];
+          let cThPn = (rootDn >= INF) ? INF : INF - (rootDn - rPn[bestI]);
           if (cThPn > INF) cThPn = INF;
-          let cThDn = secondDn + 1;
+          let cThDn = (secondDn >= INF) ? INF : secondDn + 1;
           if (cThDn > INF) cThDn = INF;
           const wid = RS.rootWid[bestI], dest = RS.rootDest[bestI];
           const h1base = RS.h1 ^ RGE.zn1[RS.startNode], h2base = RS.h2 ^ RGE.zn2[RS.startNode];
@@ -2698,6 +2720,7 @@
           RS.h2 = h2base ^ RGE.zn2[RS.startNode];
           if (RS.timedOut) break;
           rPn[bestI] = RS.rPn; rDn[bestI] = RS.rDn;
+          if (RS.rPn === prevRootPn && RS.rDn === prevRootDn) { if (++stallRoot > 8) break; } else stallRoot = 0;
           let nRootPn = INF, nRootDn = 0;
           for (let i = 0; i < rc; i++) {
             if (rDn[i] < nRootPn) nRootPn = rDn[i];
@@ -2707,6 +2730,83 @@
           rootPn = nRootPn; rootDn = nRootDn;
         }
         RS.rootPnVal = rootPn; RS.rootDnVal = rootDn;
+      }
+
+      // ======================================================================
+      // [2026-12-30 2차 튜닝] 루트 후보 정적 압박 지표 — 사전 전체 응수 기준 안전 갈래 · 2-ply 생존력
+      //  · fdSafe   : 이 수를 둔 뒤 상대가 이을 수 있는 합법 응수(루트 규칙: 루트 단어가 남아 있으면 루트 단어만) 중
+      //               내 즉시 공격(필수 공격·깊이 ≤4)으로 이어지지 않는 '버틸 수 있는 응수'의 수.
+      //               같은 음절로 되돌아오는 패스성 단어(예: 욕중관수욕)는 제외.
+      //  · mySafeMin: 상대의 그런 안전 응수 하나하나 뒤에 내가 '상대 즉시 공격을 허용하지 않고' 둘 수 있는 수의
+      //               최소값(상대가 가장 아픈 반격을 골랐을 때의 2-ply 생존력).
+      //  · 사전 전체 응수 기준(공격 즉시 응수·고갈 함정 포함)이라 1차의 safe(도착 음절 가짓수)보다 실제 압박을 잘 잡는다.
+      function rootDictMetrics(dest, usedSet) {
+        const alt = getDueum(dest);
+        const chars = alt && alt !== dest ? [dest, alt] : [dest];
+        const rep = [];
+        for (let ci = 0; ci < chars.length; ci++) {
+          const c = chars[ci];
+          const r1 = IKKI_ROUTE[c], r2 = IKKI_RARE_ROUTE[c], r3 = IKKI_LOOP[c];
+          if (r1) for (let i = 0; i < r1.length; i++) if (!usedSet.has(r1[i])) rep.push(r1[i]);
+          if (r2) for (let i = 0; i < r2.length; i++) if (!usedSet.has(r2[i])) rep.push(r2[i]);
+          if (r3) for (let i = 0; i < r3.length; i++) if (!usedSet.has(r3[i])) rep.push(r3[i]);
+        }
+        if (rep.length === 0) {
+          const seen0 = Object.create(null);
+          for (let ci = 0; ci < chars.length; ci++) {
+            const arr = BY_FIRST[chars[ci]] || [];
+            for (let i = 0; i < arr.length; i++) {
+              const w = arr[i];
+              if (usedSet.has(w) || seen0[w]) continue;
+              seen0[w] = 1; rep.push(w);
+            }
+          }
+        }
+        let fdSafe = 0, sum = 0, min = 1e9;
+        for (let i = 0; i < rep.length; i++) {
+          const r = rep[i];
+          usedSet.add(r);
+          const s2 = r[r.length - 1];
+          const oppLosing = hasQuickAttackWin(s2, usedSet);
+          usedSet.delete(r);
+          if (oppLosing || s2 === dest) continue;
+          fdSafe++;
+          usedSet.add(r);
+          // 2-ply: 이 응수 뒤 내 합법 응수 중 상대 즉시 공격이 없는 수
+          const alt2 = getDueum(s2);
+          const chars2 = alt2 && alt2 !== s2 ? [s2, alt2] : [s2];
+          let myList = [];
+          for (let ci2 = 0; ci2 < chars2.length; ci2++) {
+            const c2 = chars2[ci2];
+            const q1 = IKKI_ROUTE[c2], q2 = IKKI_RARE_ROUTE[c2], q3 = IKKI_LOOP[c2];
+            if (q1) for (let j = 0; j < q1.length; j++) if (!usedSet.has(q1[j])) myList.push(q1[j]);
+            if (q2) for (let j = 0; j < q2.length; j++) if (!usedSet.has(q2[j])) myList.push(q2[j]);
+            if (q3) for (let j = 0; j < q3.length; j++) if (!usedSet.has(q3[j])) myList.push(q3[j]);
+          }
+          if (myList.length === 0) {
+            const seen2 = Object.create(null);
+            for (let ci2 = 0; ci2 < chars2.length; ci2++) {
+              const arr = BY_FIRST[chars2[ci2]] || [];
+              for (let j = 0; j < arr.length; j++) {
+                const w = arr[j];
+                if (usedSet.has(w) || seen2[w]) continue;
+                seen2[w] = 1; myList.push(w);
+              }
+            }
+          }
+          let ns = 0;
+          for (let j = 0; j < myList.length; j++) {
+            const m2 = myList[j];
+            usedSet.add(m2);
+            const bad = hasQuickAttackWin(m2[m2.length - 1], usedSet);
+            usedSet.delete(m2);
+            if (!bad) ns++;
+          }
+          usedSet.delete(r);
+          sum += ns;
+          if (ns < min) min = ns;
+        }
+        return { fdSafe: fdSafe, mySafeMin: fdSafe > 0 ? min : 0, mySafeAvg: fdSafe > 0 ? sum / fdSafe : 0 };
       }
 
       // 루트 후보 목록 만들기 (기존 지표 safe/routeLeft/replyDests 재사용 + 고갈 몰아넣기 즉시 필승)
@@ -2720,9 +2820,11 @@
           rootSet.add(e.word);
           const oppQuick = hasQuickAttackWin(e.dest, rootSet);
           const pr = oppReplyPressure(e.dest, rootSet);
+          const dm = oppQuick ? null : rootDictMetrics(e.dest, rootSet);
           rootSet.delete(e.word);
           if (oppQuick) continue;
-          rootScored.push({ e: e, idx: idx, safe: pr.safe, replyDests: pr.dests, routeLeft: pr.routeLeft });
+          rootScored.push({ e: e, idx: idx, safe: pr.safe, replyDests: pr.dests, routeLeft: pr.routeLeft,
+                            fdSafe: dm.fdSafe, mySafeMin: dm.mySafeMin });
         }
         if (rootScored.length === 0) return { empty: true };
         rootScored.sort((a, b) => (a.safe - b.safe) || (a.routeLeft - b.routeLeft) || (a.replyDests - b.replyDests) || (a.idx - b.idx));
@@ -2828,7 +2930,7 @@
             }
           }
           RS.rootPn[i] = pn0; RS.rootDn[i] = dn0;
-          RS.rootMeta[i] = { word: sc.e.word, destSyl: sc.e.dest, safe: sc.safe, routeLeft: sc.routeLeft, replyDests: sc.replyDests };
+          RS.rootMeta[i] = { word: sc.e.word, destSyl: sc.e.dest, safe: sc.safe, routeLeft: sc.routeLeft, replyDests: sc.replyDests, fdSafe: sc.fdSafe, mySafeMin: sc.mySafeMin };
         }
         let rootPn = RGE.INF, rootDn = 0;
         for (let i = 0; i < n; i++) {
@@ -2881,21 +2983,39 @@
             };
           }
         }
-        // 2) 미증명(또는 전부 패배 증명): 지지 않는 후보를 기존 지표 + 깊은 탐색 비율로 고른다
+        // 2) 미증명(또는 전부 패배 증명): 지지 않는 후보를 고른다
+        //    [2026-12-30 2차 튜닝] 깊은 탐색 승리 추정 est(내 승리 확률 추정) 와
+        //    사전 전체 응수 기준 압박(fdSafe: 상대 안전 응수 수) · 2-ply 생존력(mySafeMin)의 가중 결합:
+        //        score = est - 0.18 * fdSafe + 0.04 * min(1, mySafeMin / 8)
+        //      · est = pn/(pn+dn) (자식=상대 차례 노드의 pn/dn → 내 승리 추정). dn·pn 이 INF(증명 불가)인 경우:
+        //          둘 다 INF(무승부) → 0.5 / dn=INF(내 승리 증명 불가) → 0 / pn=INF(상대 승리 증명 불가) → 1
+        //      · 가중치 0.18·0.04 는 44국면 감사(심판 대비 순위상관: mySafeMin +0.79 · fdSafe −0.76 · est 와의 정렬)로 고른 값.
+        //    증명된 필승(rDn===0)은 위 1)에서 먼저 처리하고, 여기서는 미증명 후보끼리만 비교한다.
         const candIdx = [];
         for (let i = 0; i < rc; i++) if (rPn[i] > 0) candIdx.push(i);
         if (candIdx.length === 0) for (let i = 0; i < rc; i++) candIdx.push(i);
+        const ALPHA = 0.18, BETA = 0.04, INFK = 64;
+        function unprovenScore(i) {
+          const m = meta[i];
+          const pn = rPn[i], dn = rDn[i];
+          let est;
+          if (pn >= INF && dn >= INF) est = 0.5;                            // 둘 다 INF: 무승부
+          else if (pn >= INF) est = 0.5 + 0.5 * (INFK / (INFK + dn));      // 상대 승리 증명 불가(내가 최소 무승부) — dn 이 작을수록 내 승리 쪽
+          else if (dn >= INF) est = 0.5 - 0.5 * (INFK / (INFK + pn));      // 내 승리 증명 불가 — pn 이 작을수록 상대 우세
+          else est = pn / (pn + dn);                                        // 미증명: 내 승리 추정 = pn/(pn+dn) (자식=상대 차례 노드)
+          const fds = (m.fdSafe === undefined || m.fdSafe === null) ? m.safe : m.fdSafe;
+          const surv = Math.min(1, (m.mySafeMin || 0) / 8);
+          return est - ALPHA * fds + BETA * surv;
+        }
         candIdx.sort(function (a, b) {
-          const ma = meta[a], mb = meta[b];
-          return (ma.safe - mb.safe) || (ma.routeLeft - mb.routeLeft) || (ma.replyDests - mb.replyDests)
-            || ((rDn[a] / (rPn[a] + rDn[a])) - (rDn[b] / (rPn[b] + rDn[b])));
+          return (unprovenScore(b) - unprovenScore(a)) || (meta[a].safe - meta[b].safe) || (meta[a].routeLeft - meta[b].routeLeft) || (meta[a].replyDests - meta[b].replyDests);
         });
         const bi = candIdx[0];
         const m = meta[bi];
         return {
           word: m.word,
           note: `df-pn 최선 수 (${nodes}국면 · pn ${rPn[bi]} / dn ${rDn[bi]} · 상대 안전 갈래 ${m.safe}개)`,
-          reason: { kind: "dfpn-best", nodes: nodes, rootEdges: RS.rootEdges, pn: rPn[bi], dn: rDn[bi], dest: m.destSyl, replyDests: m.replyDests, safeReplies: m.safe, routeLeft: m.routeLeft, nps: nps }
+          reason: { kind: "dfpn-best", nodes: nodes, rootEdges: RS.rootEdges, pn: rPn[bi], dn: rDn[bi], dest: m.destSyl, replyDests: m.replyDests, safeReplies: m.safe, routeLeft: m.routeLeft, fdSafe: m.fdSafe, mySafeMin: m.mySafeMin, nps: nps }
         };
       }
 
