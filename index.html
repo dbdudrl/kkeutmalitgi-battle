@@ -1787,17 +1787,31 @@
       //  · 플레이어의 1수 한방 응답(상대가 이을 단어가 없는 응답)은 없다 (루트 음절은 공격 표에 없다).
       //  · df-pn(구엜룰, 500ms·80,000국면)으로 다음 차례(플레이어)의 강제 승리가 증명된 루트 음절은 제외한다.
       //  · 2수째부터는 각 난이도 전략(고수: 이끼 엔진 + df-pn 필승 루트) 그대로 둔다.
+      //  [2026-12-30 강화] 기존 23음절을 오프라인 df-pn 전수 감사(각 음절 300,000~1,200,000국면 + 플레이어
+      //  루트 응수 하나하나 뒤 AI 차례 200,000국면, 스크립트 workspace/kkeut-ai-analysis)로 다시 검증해
+      //  '진짜 중립' 11음절만 남겼다.
+      //  · AI_NEUTRAL_PROVEN_WIN_SYLS: 이 음절로 끝나는 오프닝을 주면 다음 차례(플레이어)가 df-pn으로 필승.
+      //  · AI_NEUTRAL_BIASED_SYLS: 편향/AI 유리로 제외.
+      //      - 유효 루트 응수(즉시 공격·AI 필승 갈래 제외) < 10: 낭(7) 뢰(7) 묘(9) 습(8) 죽(8) 척(9) 춘(9) 희(9)
+      //      - AI 즉시 공격·단기 필승 갈래가 25% 이상: 결(7/23) 규(4/15) 직(9/21)
+      //      - 듕 함정 루트 보유: 궁 — 궁듕→'듕'(상대 루트 갈래가 '듕깃' 1개뿐인데 그 갈래가 AI 승리 라인)
+      //  · AI_NEUTRAL_TRUE_SYLS: 유효 루트 응수 ≥10, AI 즉시 공격·필승 갈래 ≤25%, 고갈·단기 df-pn 필승 없음,
+      //    300,000~1,200,000국면 df-pn으로 플레이어 필승·AI 필승 모두 미증명인 11음절.
       const AI_NEUTRAL_PROVEN_WIN_SYLS = new Set(["궤", "닢", "붕", "송", "식", "잎", "홍", "효", "곬", "삐"]);
+      const AI_NEUTRAL_BIASED_SYLS = new Set(["결", "규", "낭", "뢰", "묘", "습", "죽", "척", "춘", "직", "희", "궁"]);
+      const AI_NEUTRAL_TRUE_SYLS = new Set(["견", "권", "륜", "맹", "변", "십", "윤", "좌", "준", "축", "현"]);
       const AI_NEUTRAL_SYL_STATS = Object.create(null);
       const AI_NEUTRAL_POOL_PER_SYL = 30; // 음절별로 고르게 담아 매 판 끝 음절이 한쪽으로 쏠리지 않게 한다
 
-      // 중립 루트 음절이면 응답 통계 {total, trap, safe}, 아니면 null
+      // 진짜 중립 루트 음절이면 응답 통계 {total, trap, safe}, 아니면 null
       function aiNeutralRootSylStats(syl) {
         const key = aiRule + ":" + syl;
         if (AI_NEUTRAL_SYL_STATS[key] !== undefined) return AI_NEUTRAL_SYL_STATS[key];
         let res = null;
         if (aiRule === "guel" &&
+            AI_NEUTRAL_TRUE_SYLS.has(syl) &&
             !AI_NEUTRAL_PROVEN_WIN_SYLS.has(syl) &&
+            !AI_NEUTRAL_BIASED_SYLS.has(syl) &&
             !aiHasTableEntry(IKKI_ATTACK, syl) &&
             !aiHasTableEntry(IKKI_MUST_ATTACK, syl) &&
             !aiHasTableEntry(IKKI_DEFENSE, syl) &&
@@ -2177,15 +2191,22 @@
         if (rootEdges.length === 0) return null;
 
         // 루트 후보 전체를 '고갈 몰아넣기' 순으로 평가한다 (예전처럼 사전 순 앞 24개만 남기지 않는다).
+        //  · 이 수를 두면 상대가 곧바로 즉시 공격(필수 공격·깊이 ≤4)으로 이기는 후보는 아예 뺀다.
+        //    (탐색 예산이 바닥나면 pn/dn 1/1로 남아 최선 수 후보에 끼어들던 구멍을 막는다.)
         //  · safe(상대가 버틸 수 있는 응수 갈래)가 0이면 어떤 응수에도 내 즉시 공격이 열리는 수 → 맨 앞
-        //  · 그다음 safe가 적은 수 → 상대 응수 갈래가 적은 수 순
-        const rootScored = rootEdges.map((e, idx) => {
+        //  · 그다음 safe가 적은 수 → 상대의 남은 루트 단어(routeLeft)가 적은 수 → 상대 응수 갈래가 적은 수 순
+        const rootScored = [];
+        for (let idx = 0; idx < rootEdges.length; idx++) {
+          const e = rootEdges[idx];
           rootSet.add(e.word);
+          const oppQuick = hasQuickAttackWin(e.dest, rootSet);
           const pr = oppReplyPressure(e.dest, rootSet);
           rootSet.delete(e.word);
-          return { e: e, idx: idx, safe: pr.safe, replyDests: pr.dests, routeLeft: pr.routeLeft };
-        });
-        rootScored.sort((a, b) => (a.safe - b.safe) || (a.replyDests - b.replyDests) || (a.idx - b.idx));
+          if (oppQuick) continue; // 상대 즉시 공격으로 바로 지는 수
+          rootScored.push({ e: e, idx: idx, safe: pr.safe, replyDests: pr.dests, routeLeft: pr.routeLeft });
+        }
+        if (rootScored.length === 0) return null;
+        rootScored.sort((a, b) => (a.safe - b.safe) || (a.routeLeft - b.routeLeft) || (a.replyDests - b.replyDests) || (a.idx - b.idx));
 
         // '고갈 몰아넣기' 즉시 필승: 상대의 남은 루트·돌림 단어가 소진돼 모든 응수가 내 즉시 공격으로 이어지면
         // 탐색 없이 바로 필승 확정한다 (safe === 0인 후보부터 사전 전체 응수로 확인).
@@ -2208,7 +2229,8 @@
           pn: 1,
           dn: 1,
           safe: x.safe,
-          replyDests: x.replyDests
+          replyDests: x.replyDests,
+          routeLeft: x.routeLeft
         }));
 
         let rootPn = 1;
@@ -2250,29 +2272,58 @@
 
         const wins = rootChildren.filter((c) => c.dn === 0);
         if (wins.length > 0) {
+          // rootChildren은 이미 safe → routeLeft → replyDests 순이라, 필승 후보 중 압박이 가장 큰 수가 wins[0]
           return {
             word: wins[0].edge.word,
-            note: `df-pn 필승 증명! (${nodes}국면 탐색)`,
-            reason: { kind: "dfpn-win", nodes, rootEdges: rootEdges.length, pn: wins[0].pn, dn: wins[0].dn, dest: wins[0].edge.dest, replyDests: wins[0].replyDests, safeReplies: wins[0].safe }
+            note: `df-pn 필승 증명! (${nodes}국면 탐색 · 상대 안전 갈래 ${wins[0].safe}개)`,
+            reason: { kind: "dfpn-win", nodes, rootEdges: rootEdges.length, pn: wins[0].pn, dn: wins[0].dn, dest: wins[0].edge.dest, replyDests: wins[0].replyDests, safeReplies: wins[0].safe, routeLeft: wins[0].routeLeft }
           };
         }
 
         const nonLosses = rootChildren.filter((c) => c.pn > 0);
         if (nonLosses.length > 0) {
+          // 예산 소진으로 미증명이면 단순 dn/(pn+dn) 비율만 보지 않고
+          //  ① 상대 안전 갈래(safe) 최소 ② 상대의 남은 루트 단어(routeLeft) 소진 ③ 상대 응수 갈래(replyDests) 최소
+          //  ④ 그래도 같으면 df-pn 비율(dn/(pn+dn)) 순으로 'AI에게 가장 유리한 루트 단어'를 고른다.
           nonLosses.sort((a, b) => {
-            const ra = a.dn / (a.pn + a.dn);
-            const rb = b.dn / (b.pn + b.dn);
-            return ra - rb;
+            const d1 = a.safe - b.safe;
+            if (d1) return d1;
+            const d2 = (a.routeLeft || 0) - (b.routeLeft || 0);
+            if (d2) return d2;
+            const d3 = a.replyDests - b.replyDests;
+            if (d3) return d3;
+            return (a.dn / (a.pn + a.dn)) - (b.dn / (b.pn + b.dn));
           });
           const best = nonLosses[0];
           return {
             word: best.edge.word,
-            note: `df-pn 최선 수 (${nodes}국면 · pn ${best.pn} / dn ${best.dn})`,
-            reason: { kind: "dfpn-best", nodes, rootEdges: rootEdges.length, pn: best.pn, dn: best.dn, dest: best.edge.dest, replyDests: best.replyDests, safeReplies: best.safe }
+            note: `df-pn 최선 수 (${nodes}국면 · pn ${best.pn} / dn ${best.dn} · 상대 안전 갈래 ${best.safe}개)`,
+            reason: { kind: "dfpn-best", nodes, rootEdges: rootEdges.length, pn: best.pn, dn: best.dn, dest: best.edge.dest, replyDests: best.replyDests, safeReplies: best.safe, routeLeft: best.routeLeft }
           };
         }
 
         return null;
+      }
+
+      // df-pn 없이 후보 단어들 중에서 골라야 할 때(루트 단어 fallback 등): 상대 압박이 가장 큰 수를 고른다.
+      //  · 이 수를 두면 상대가 곧바로 즉시 공격(필수 공격·깊이 ≤4)으로 이기는 후보는 뒤로 밀고,
+      //  · 상대 안전 갈래(safe) 최소 → 상대의 남은 루트 단어(routeLeft) 최소 → 상대 응수 갈래(replyDests) 최소
+      //  · 그래도 같으면 typeRank(주요 0 → 희귀 1 → 돌림 2) 순. list 항목은 { w, ... } 형태.
+      function scoreAiCandidatesByPressure(list, usedSet) {
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          const dest = item.w[item.w.length - 1];
+          usedSet.add(item.w);
+          const oppQuick = hasQuickAttackWin(dest, usedSet);
+          const pr = oppReplyPressure(dest, usedSet);
+          usedSet.delete(item.w);
+          item.oppQuick = oppQuick ? 1 : 0;
+          item.safe = pr.safe;
+          item.routeLeft = pr.routeLeft;
+          item.replyDests = pr.dests;
+        }
+        list.sort((a, b) => (a.oppQuick - b.oppQuick) || (a.safe - b.safe) || (a.routeLeft - b.routeLeft) || (a.replyDests - b.replyDests) || ((a.typeRank || 0) - (b.typeRank || 0)));
+        return list[0];
       }
 
       function pickAiWord(prevWord, usedSet) {
@@ -2360,27 +2411,25 @@
             return { word: pick, note: `이끼 엔진 최장 방어 (깊이 ${bestDef.depth})`, reason: { kind: "defense", syllable: bestDef.syllable, depth: bestDef.depth, wordCount: bestDef.words.length, candTotal: cands.length, oppReplies: aiReplyCountForWord(pick) } };
           }
 
-          // 5) IKKI_ROUTE / IKKI_RARE_ROUTE / IKKI_LOOP fallback
+          // 5) IKKI_ROUTE / IKKI_RARE_ROUTE / IKKI_LOOP fallback: 무작위 대신 상대 압박이 가장 큰 루트 단어
+          const routePool = [];
           for (let ci = 0; ci < charsToTry.length; ci++) {
-            const rWords = (IKKI_ROUTE[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
-            if (rWords.length > 0) {
-              const pick = rWords[Math.floor(Math.random() * rWords.length)];
-              return { word: pick, note: "이끼 엔진 주요 루트 단어", reason: { kind: "route", routeType: "major", syllable: charsToTry[ci], wordCount: rWords.length, candTotal: cands.length, oppReplies: aiReplyCountForWord(pick) } };
-            }
+            const ch = charsToTry[ci];
+            const addRouteWords = (ws, routeType, typeRank) => {
+              if (!ws) return;
+              for (let i = 0; i < ws.length; i++) {
+                const w = ws[i];
+                if (!usedSet.has(w) && DICT_SET.has(w)) routePool.push({ w: w, type: routeType, typeRank: typeRank, syllable: ch });
+              }
+            };
+            addRouteWords(IKKI_ROUTE[ch], "major", 0);
+            addRouteWords(IKKI_RARE_ROUTE[ch], "rare", 1);
+            addRouteWords(IKKI_LOOP[ch], "loop", 2);
           }
-          for (let ci = 0; ci < charsToTry.length; ci++) {
-            const rrWords = (IKKI_RARE_ROUTE[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
-            if (rrWords.length > 0) {
-              const pick = rrWords[Math.floor(Math.random() * rrWords.length)];
-              return { word: pick, note: "이끼 엔진 희귀 루트 단어", reason: { kind: "route", routeType: "rare", syllable: charsToTry[ci], wordCount: rrWords.length, candTotal: cands.length, oppReplies: aiReplyCountForWord(pick) } };
-            }
-          }
-          for (let ci = 0; ci < charsToTry.length; ci++) {
-            const lWords = (IKKI_LOOP[charsToTry[ci]] || []).filter((w) => !usedSet.has(w) && DICT_SET.has(w));
-            if (lWords.length > 0) {
-              const pick = lWords[Math.floor(Math.random() * lWords.length)];
-              return { word: pick, note: "이끼 엔진 돌림 단어", reason: { kind: "route", routeType: "loop", syllable: charsToTry[ci], wordCount: lWords.length, candTotal: cands.length, oppReplies: aiReplyCountForWord(pick) } };
-            }
+          if (routePool.length > 0) {
+            const bestRoute = scoreAiCandidatesByPressure(routePool, usedSet);
+            const routeLabel = bestRoute.type === "major" ? "이끼 엔진 주요 루트 단어" : (bestRoute.type === "rare" ? "이끼 엔진 희귀 루트 단어" : "이끼 엔진 돌림 단어");
+            return { word: bestRoute.w, note: routeLabel + " (압박 최선)", reason: { kind: "route", routeType: bestRoute.type, syllable: bestRoute.syllable, wordCount: routePool.length, candTotal: cands.length, oppReplies: aiReplyCountForWord(bestRoute.w), safeReplies: bestRoute.safe, routeLeft: bestRoute.routeLeft, replyDests: bestRoute.replyDests } };
           }
         }
 
@@ -2409,6 +2458,17 @@
             continue;
           }
 
+          if (aiRule === "guel" || aiRule === "norule") {
+            // 상대 즉시 공격 여부와 압박 갈래(oppReplyPressure: 상대 안전 갈래·남은 루트 수)를 직접 계산해 점수화
+            const oppQuick = hasQuickAttackWin(dest, u1);
+            const pr = oppReplyPressure(dest, u1);
+            const score = (oppQuick ? -100000 : 0) + (pr.safe === 0 ? 80000 : 0) - pr.safe * 100 - pr.routeLeft * 5 - pr.dests;
+            const tag = oppQuick
+              ? "위험 회피 (상대 즉시 공격)"
+              : (pr.safe === 0 ? "고갈 압박 루트 (상대 안전 갈래 0개)" : `엔진 압박 루트 (상대 안전 갈래 ${pr.safe}개 · 남은 루트 ${pr.routeLeft}개)`);
+            evaluated.push({ dest, words: groupWords, score, tag, oppCands: oppCands.length, attackDepth: oppQuick ? 1 : null, safe: pr.safe, routeLeft: pr.routeLeft });
+            continue;
+          }
           const d = (aiRule === "guel" || aiRule === "norule") ? getAttackDepth(dest) : 99;
           let score = 50000 - oppCands.length * 10;
           if (d === 1) score -= 80000;
@@ -3023,7 +3083,9 @@
       function coachNeutralRootSylStats(syl) {
         if (COACH_NEUTRAL_STATS[syl] !== undefined) return COACH_NEUTRAL_STATS[syl];
         let res = null;
-        if (!AI_NEUTRAL_PROVEN_WIN_SYLS.has(syl) &&
+        if (AI_NEUTRAL_TRUE_SYLS.has(syl) &&
+            !AI_NEUTRAL_PROVEN_WIN_SYLS.has(syl) &&
+            !AI_NEUTRAL_BIASED_SYLS.has(syl) &&
             !aiHasTableEntry(IKKI_ATTACK, syl) &&
             !aiHasTableEntry(IKKI_MUST_ATTACK, syl) &&
             !aiHasTableEntry(IKKI_DEFENSE, syl) &&
@@ -3035,7 +3097,7 @@
         return res;
       }
 
-      // 중립 루트 음절 전체 목록 (구엜룰 기준 23개)
+      // 진짜 중립 루트 음절 전체 목록 (구엜룰 기준 11개 · AI_NEUTRAL_TRUE_SYLS 와 자동 일치)
       let COACH_NEUTRAL_SYLS = null;
       function coachNeutralRootSylList() {
         if (COACH_NEUTRAL_SYLS) return COACH_NEUTRAL_SYLS;
@@ -5414,7 +5476,28 @@
           try { return coachJudgeWord(word, new Set(usedArr || [])); }
           finally { coachRule = saved; }
         },
-        neutralSyls: function () { return coachNeutralRootSylList().slice(); }
+        neutralSyls: function () { return coachNeutralRootSylList().slice(); },
+        neutralInfo: function () {
+          return { trueSyls: Array.from(AI_NEUTRAL_TRUE_SYLS), biasedSyls: Array.from(AI_NEUTRAL_BIASED_SYLS), provenWinSyls: Array.from(AI_NEUTRAL_PROVEN_WIN_SYLS) };
+        },
+        openingSample: function (n) {
+          const out = [];
+          const count = Math.max(0, Math.min(2000, n | 0));
+          for (let i = 0; i < count; i++) {
+            const r = coachPickOpening();
+            if (r && r.word) out.push({ word: r.word, note: r.note || "" });
+          }
+          return out;
+        },
+        aiPick: function (prevWord, usedArr, rule, diff) {
+          const savedRule = aiRule, savedDiff = aiDiff;
+          if (rule) aiRule = rule;
+          if (diff) aiDiff = diff;
+          try {
+            const r = pickAiWord(prevWord, new Set(usedArr || []));
+            return r ? { word: r.word, note: r.note || "", reason: r.reason || null } : null;
+          } finally { aiRule = savedRule; aiDiff = savedDiff; }
+        }
       };
 
       refreshCoachUI();
