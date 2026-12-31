@@ -1266,7 +1266,8 @@
           if (isLtoN) return String.fromCharCode(0xAC00 + (2 * 21 + jung) * 28 + jong);
           return null;
         }
-        if (cho === 2 && (jung === 2 || jung === 6 || jung === 7 || jung === 12 || jung === 17 || jung === 20)) { // ㄴ
+        // [5차] 표준 두음법칙: ㄴ은 '녀·뇨·뉴·니'(ㅕ·ㅛ·ㅠ·ㅣ)에서만 ㅇ으로 (냐→야, 녜→예 같은 과잉 적용 제거 — 이끼 엔진 분류와 일치)
+        if (cho === 2 && (jung === 6 || jung === 12 || jung === 17 || jung === 20)) { // ㄴ
           return String.fromCharCode(0xAC00 + (11 * 21 + jung) * 28 + jong);
         }
         return null;
@@ -1329,6 +1330,10 @@
         kungtta: "쿵따룰: 무조건 3글자 단어만 허용! (두음법칙 허용)"
       };
 
+      // [2026-12-31 5차] 입력 검증: 완성형 한글 음절(U+AC00~U+D7A3) 외에, 구엜룰 사전의 옛 표기 48개 단어에만 쓰이는
+      //  호환 자모 ㅅ(U+3145)·ㅎ(U+314E)·ㄷ(U+3137)도 허용한다. (예: 삿ㅎ · 믈ㅅ셕 · ㄷ형강)
+      //  실제로 사전(DICT_SET)에 있는 단어인지는 호출부에서 확인하므로, 이 자모로 만든 엉뚱한 조합은 사전 검사에서 걸러진다.
+      const EXTRA_JAMO_CODES = { 0x3145: 1, 0x314E: 1, 0x3137: 1 };
       function isHangulWord(w, rule) {
         if (!w) return false;
         if (rule === "kungtta") {
@@ -1338,7 +1343,9 @@
         }
         for (let i = 0; i < w.length; i++) {
           const code = w.charCodeAt(i);
-          if (code < 0xAC00 || code > 0xD7A3) return false;
+          if (code >= 0xAC00 && code <= 0xD7A3) continue;
+          if (EXTRA_JAMO_CODES[code]) continue;
+          return false;
         }
         return true;
       }
@@ -2739,10 +2746,17 @@
       };
       const HEUR = { pn: 1, dn: 1, sc: 0 };
 
-      // ---- 사전 전체 그래프(FJ) 구축 + 정적 분류(승패 전파) — 페이지당 1회 ----
-      //  · 정적 분류: 단어 26만 개 전체를 쌍(pair: 노드=끝 음절, 도착 음절) 그래프로 두고 승패 전파(ikki 분류와 동일 원리).
-      //  · 동적 판별: 정적으로 '미정'인 음절(루트 음절 등 ~225개)만 활성 부분그래프로 뽑아, 수를 둘 때마다
-      //    바뀐 쌍만 역방향으로 전파한다(확정된 음절은 변하지 않으므로 전파 대상에서 제외 → 작고 빠름).
+      // ---- 사전 전체 그래프(FJ) 구축 + 이끼 classify(정적 분류) — 페이지당 1회 ----
+      //  [2026-12-31 5차] 이끼 공개 문서(knowledge)의 classify(G)를 그대로 구현했다.
+      //   · 이분 유향 그래프: 끝 음절 정점 x(그 음절로 끝나는 단어가 있을 때만) · 첫 음절 정점 a'(그 음절로 시작하는 단어가 있을 때만)
+      //     두음 간선 x → a' (a' ∈ D(x) = {x, 두음법칙(x)} ∩ 첫 음절) · 단어 간선 a' → y (쓰면 사라짐)
+      //   · propagate: 규칙 A~D + 루프 구조(정리 9) 홀짝 — 가지치기로 이웃·선택지가 줄 때마다 다시 판정
+      //   · removeCycles: 열등 조건(정리 10)을 만족하는 두음 간선의 짝수 루프·돌림 단어 쌍 제거
+      //   · 돌림 단어 292개(IKKI_LOOP)는 3차부터 loopSet 으로 그래프에서 빼고 짝/패리티 규칙으로 따로 다룬다.
+      //     검증(2026-12-31): 그 292개가 이끼 classify 의 '돌림 단어 쌍 제거' 집합과 정확히 같고, 이 상태로 classify 한 결과가
+      //     이끼 공개 '음절 목록'(승리 773 · 순환 14 · 패배 522 · 루트 160 = 1,469음절)과 1,469음절 전부 일치한다.
+      //     미정(루트) 음절 = 정확히 160개(주요 루트 86 + 희귀 루트 74) — 4차의 225개에서 줄었다.
+      //  · 동적 판별(JD): 미정 160음절만 활성 부분그래프로 뽑아, 수를 둘 때마다 바뀐 쌍만 역방향으로 전파한다.
       function initFullJudge() {
         if (RGE.FJ) return;
         const all = (typeof ALL_LIST !== "undefined" && ALL_LIST) ? ALL_LIST : GUEL_WORDS_STR.split("|");
@@ -2770,7 +2784,7 @@
           (firstWids[c] || (firstWids[c] = [])).push(wid);
         }
         const M = wordArr.length;
-        // 노드별 쌍(pair) 구성: D(x)의 단어들을 도착 음절별로 묶는다
+        // 노드별 쌍(pair) 구성: D(x)의 단어들을 도착 음절별로 묶는다 (동적 판별 JD 의 활성 쌍 단위)
         const pairNode = [], pairDest = [], pairCnt = [];
         const wpA = new Int32Array(M), wpB = new Int32Array(M), wpC = new Int32Array(M);
         wpA.fill(-1); wpB.fill(-1); wpC.fill(-1);
@@ -2801,44 +2815,306 @@
         const P = pairNode.length;
         const pairNodeArr = new Int32Array(P), pairDestArr = new Int32Array(P), pairCnt0 = new Int32Array(P);
         for (let pTag = 0; pTag < P; pTag++) { pairNodeArr[pTag] = pairNode[pTag]; pairDestArr[pTag] = pairDest[pTag]; pairCnt0[pTag] = pairCnt[pTag]; }
-        // 정적 분류(승패 전파) — 전체 그래프
-        const baseSt = new Int8Array(N), baseCL = new Int32Array(N), baseCW = new Int32Array(N), baseCU = new Int32Array(N), baseDeg = new Int32Array(N);
-        baseSt.fill(1);
-        const revCnt = new Int32Array(N);
-        for (let pTag = 0; pTag < P; pTag++) revCnt[pairDestArr[pTag]]++;
-        const revOff = new Int32Array(N + 1);
-        for (let i = 0; i < N; i++) revOff[i + 1] = revOff[i] + revCnt[i];
-        const revIds = new Int32Array(P), revCur = new Int32Array(N);
-        for (let pTag = 0; pTag < P; pTag++) { const d = pairDestArr[pTag]; revIds[revOff[d] + revCur[d]++] = pTag; }
-        const q = new Int32Array(N + 16);
-        let qh = 0, qt = 0;
-        for (let i = 0; i < N; i++) { const d = pairOff[i + 1] - pairOff[i]; baseDeg[i] = d; baseCU[i] = d; }
+
+        // ===== [5차] 이끼 classify: 이분 그래프 + propagate(규칙 A~D, 루프 구조) + removeCycles =====
+        //  · 끝 음절 정점은 '그 음절로 끝나는 단어가 있는' 노드만 존재한다(이끼 모델 정의).
+        const isEndNode = new Uint8Array(N);
+        for (let w = 0; w < M; w++) isEndNode[nodeId[wordArr[w][wordArr[w].length - 1]]] = 1;
+        //  · 첫 음절 정점: 시작 단어가 있는 음절만 존재.
+        const startId = new Int32Array(N); startId.fill(-1);
+        const startNode = [];
+        for (let i = 0; i < N; i++) if (firstWids[nodeList[i]]) { startId[i] = startNode.length; startNode.push(i); }
+        const NS = startNode.length;
+        //  · D(x): 끝 음절 x 에서 고를 수 있는 첫 음절 정점(최대 2개: x' , 두음법칙(x)' )
+        const dA = new Int32Array(N), dB = new Int32Array(N);
+        dA.fill(-1); dB.fill(-1);
         for (let i = 0; i < N; i++) {
-          if (baseDeg[i] === 0) { baseSt[i] = 0; q[qt++] = i; continue; }
-          let allSelf = true;
-          for (let pTag = pairOff[i], pEnd = pairOff[i + 1]; pTag < pEnd; pTag++) if (pairDestArr[pTag] !== i) { allSelf = false; break; }
-          if (allSelf) {
-            let k = 0;
-            for (let pTag = pairOff[i], pEnd = pairOff[i + 1]; pTag < pEnd; pTag++) k += pairCnt0[pTag];
-            baseSt[i] = (k & 1) ? 2 : 0; q[qt++] = i;
+          let k = 0;
+          if (startId[i] >= 0) { dA[i] = startId[i]; k = 1; }
+          const alt = getDueum(nodeList[i]);
+          if (alt && alt !== nodeList[i]) {
+            const nid = nodeId[alt];
+            if (nid !== undefined && startId[nid] >= 0) {
+              if (k === 0) dA[i] = startId[nid]; else dB[i] = startId[nid];
+            }
           }
         }
-        while (qh < qt) {
-          const d = q[qh++]; const sd = baseSt[d];
-          for (let r = revOff[d], rEnd = revOff[d + 1]; r < rEnd; r++) {
-            const pTag = revIds[r]; const p = pairNodeArr[pTag];
-            if (baseSt[p] !== 1) continue;
-            baseCU[p]--;
-            if (sd === 0) { baseCL[p]++; baseSt[p] = 2; q[qt++] = p; }
-            else { baseCW[p]++; if (baseCW[p] === baseDeg[p]) { baseSt[p] = 0; q[qt++] = p; } }
+        //  · 두음 간선 역방향: 첫 음절 정점 s 를 고를 수 있는 끝 음절들
+        let predList, bRevPair, bRevStart;
+        const predOff = new Int32Array(NS + 1);
+        {
+          const cnt = new Int32Array(NS);
+          for (let i = 0; i < N; i++) { if (dA[i] >= 0) cnt[dA[i]]++; if (dB[i] >= 0) cnt[dB[i]]++; }
+          for (let s = 0; s < NS; s++) predOff[s + 1] = predOff[s] + cnt[s];
+          predList = new Int32Array(predOff[NS]);
+          const cur = new Int32Array(NS);
+          for (let i = 0; i < N; i++) {
+            if (dA[i] >= 0) predList[predOff[dA[i]] + cur[dA[i]]++] = i;
+            if (dB[i] >= 0) predList[predOff[dB[i]] + cur[dB[i]]++] = i;
           }
         }
-        // 활성 부분그래프: 정적으로 미정(baseSt===1)인 노드만
+        //  · 단어 간선 쌍 (첫 음절 정점 s → 끝 음절 노드 d): 이끼 정리 10(돌림 단어 쌍)·루프 구조 판정의 단위
+        const bPairOff = new Int32Array(NS + 1);
+        const bPairDest = [], bPairCnt = [];
+        for (let s = 0; s < NS; s++) {
+          bPairOff[s] = bPairDest.length;
+          const ws = firstWids[nodeList[startNode[s]]];
+          const pm = new Map();
+          for (let j = 0; j < ws.length; j++) {
+            const w = wordArr[ws[j]];
+            const d = nodeId[w[w.length - 1]];
+            let pid = pm.get(d);
+            if (pid === undefined) { pid = bPairDest.length; pm.set(d, pid); bPairDest.push(d); bPairCnt.push(0); }
+            bPairCnt[pid]++;
+          }
+        }
+        bPairOff[NS] = bPairDest.length;
+        const PB = bPairDest.length;
+        const bDstArr = new Int32Array(PB), bAlive = new Int32Array(PB), bRemoved = new Int32Array(PB);
+        for (let p = 0; p < PB; p++) { bDstArr[p] = bPairDest[p]; bAlive[p] = bPairCnt[p]; }
+        //  · 끝 음절별 역방향: d 로 끝나는 단어 간선 쌍 목록
+        const bRevOff = new Int32Array(N + 1);
+        {
+          const cnt = new Int32Array(N);
+          for (let p = 0; p < PB; p++) cnt[bDstArr[p]]++;
+          for (let i = 0; i < N; i++) bRevOff[i + 1] = bRevOff[i] + cnt[i];
+          bRevPair = new Int32Array(PB); bRevStart = new Int32Array(PB);
+          const cur = new Int32Array(N);
+          for (let s = 0; s < NS; s++) {
+            for (let p = bPairOff[s]; p < bPairOff[s + 1]; p++) {
+              const d = bDstArr[p];
+              const pos = bRevOff[d] + cur[d]++;
+              bRevPair[pos] = p; bRevStart[pos] = s;
+            }
+          }
+        }
+        const endSt = new Int8Array(N).fill(1);   // 0 패배 · 1 미정 · 2 승리 (끝 음절)
+        const startSt = new Int8Array(NS).fill(1); // 0 패배 · 1 미정 · 2 승리 (첫 음절)
+
+        // 규칙 A~D + 루프 구조: 미정 첫 음절 선택지가 정확히 하나면 그 start id, 둘이면 -1, 없으면 -2
+        function ikOptsSingle(x) {
+          const a1 = dA[x], a2 = dB[x];
+          const u1 = a1 >= 0 && startSt[a1] === 1;
+          const u2 = a2 >= 0 && startSt[a2] === 1;
+          if (u1 && u2) return -1;
+          if (u1) return a1;
+          if (u2) return a2;
+          return -2;
+        }
+        function ikJudgeEnd(x) {
+          if (endSt[x] !== 1) return endSt[x];
+          const a1 = dA[x], a2 = dB[x];
+          if (a1 >= 0 && startSt[a1] === 2) return 2;   // 규칙 C
+          if (a2 >= 0 && startSt[a2] === 2) return 2;
+          if ((a1 >= 0 && startSt[a1] === 1) || (a2 >= 0 && startSt[a2] === 1)) return 1;
+          return 0;                                     // 규칙 D: 고를 수 있는 미정/승리 첫 음절이 없다
+        }
+        function ikJudgeStart(s) {
+          if (startSt[s] !== 1) return startSt[s];
+          let nbU = 0, lastP = -1, hasLose = false;
+          for (let p = bPairOff[s], pEnd = bPairOff[s + 1]; p < pEnd; p++) {
+            if (bAlive[p] <= 0) continue;
+            const es = endSt[bDstArr[p]];
+            if (es === 0) { hasLose = true; break; }
+            if (es === 1) { nbU++; lastP = p; }
+          }
+          if (hasLose) return 2;                        // 규칙 A: 패배 음절로 가는 단어가 있다
+          if (nbU === 0) return 0;                      // 규칙 B: 모든 단어가 승리 음절로 간다(단어 0개 포함)
+          if (nbU === 1) {
+            // 루프 구조(정리 9): 남은 단어가 모두 b 로 가고, b 의 미정 선택지가 a' 하나뿐 → 개수 홀짝
+            const d = bDstArr[lastP];
+            if (ikOptsSingle(d) === s) return (bAlive[lastP] & 1) ? 2 : 0;
+          }
+          return 1;
+        }
+        // 작업 큐 전파: 확정된 정점이 앞 정점에 주는 영향(규칙 A~D + 새로 생긴 루프 구조 재판정)
+        function ikPropagate() {
+          const qK = [], qI = [];
+          const setE = function (x, v) { if (endSt[x] === 1) { endSt[x] = v; qK.push(0); qI.push(x); } };
+          const setS = function (s, v) { if (startSt[s] === 1) { startSt[s] = v; qK.push(1); qI.push(s); } };
+          for (let x = 0; x < N; x++) if (isEndNode[x] && endSt[x] === 1) { const j = ikJudgeEnd(x); if (j !== 1) setE(x, j); }
+          for (let s = 0; s < NS; s++) if (startSt[s] === 1) { const j = ikJudgeStart(s); if (j !== 1) setS(s, j); }
+          let qh = 0;
+          while (qh < qK.length) {
+            const k = qK[qh], i = qI[qh]; qh++;
+            if (k === 0) {
+              const x = i, v = endSt[x];
+              for (let r = bRevOff[x], rEnd = bRevOff[x + 1]; r < rEnd; r++) {
+                const s = bRevStart[r];
+                if (startSt[s] !== 1) continue;
+                if (v === 0) setS(s, 2);
+                else { const j = ikJudgeStart(s); if (j !== 1) setS(s, j); }
+              }
+              // 끝 음절 x 의 미정 선택지가 하나가 되었다 → 그 첫 음절이 새 루프 구조일 수 있다
+              const one = ikOptsSingle(x);
+              if (one >= 0 && startSt[one] === 1) { const j = ikJudgeStart(one); if (j !== 1) setS(one, j); }
+            } else {
+              const s = i, v = startSt[s];
+              for (let r = predOff[s], rEnd = predOff[s + 1]; r < rEnd; r++) {
+                const x = predList[r];
+                if (!isEndNode[x] || endSt[x] !== 1) continue;
+                if (v === 2) setE(x, 2);
+                else {
+                  const j = ikJudgeEnd(x);
+                  if (j !== 1) setE(x, j);
+                  else {
+                    const one = ikOptsSingle(x);
+                    if (one >= 0 && startSt[one] === 1) { const j2 = ikJudgeStart(one); if (j2 !== 1) setS(one, j2); }
+                  }
+                }
+              }
+            }
+          }
+        }
+        function ikCountUndecided() {
+          let uE = 0, uS = 0;
+          for (let i = 0; i < N; i++) if (isEndNode[i] && endSt[i] === 1) uE++;
+          for (let s = 0; s < NS; s++) if (startSt[s] === 1) uS++;
+          return uE * 100000 + uS;
+        }
+        function ikPropagateFix() {
+          for (let it = 0; it < 32; it++) {
+            const before = ikCountUndecided();
+            ikPropagate();
+            if (ikCountUndecided() === before) break;
+          }
+        }
+        // ---- removeCycles: 열등한 두음 간선(정리 10)의 짝수 루프·돌림 단어 쌍 제거 ----
+        //  · options_H(x): H=W(원래 그래프)=D(x) 전체 · H=R(가지치기 후)=미정 첫 음절만(단, x 도 미정일 때)
+        function ikOptsHasW(x, s) { return dA[x] === s || dB[x] === s; }
+        function ikInferior(a, apS, modeR) {
+          // 두음 간선 a → a'(start apS). a' 를 고를 수 있는 모든 끝 음절 ℓ 에서 options(a) ⊆ options(ℓ) 인가
+          if (modeR && endSt[a] !== 1) return false;
+          const o1 = dA[a], o2 = dB[a];
+          const has1 = o1 >= 0 && (!modeR || startSt[o1] === 1);
+          const has2 = o2 >= 0 && (!modeR || startSt[o2] === 1);
+          for (let r = predOff[apS], rEnd = predOff[apS + 1]; r < rEnd; r++) {
+            const l = predList[r];
+            if (!isEndNode[l]) continue;
+            if (modeR && endSt[l] !== 1) continue;
+            if (has1) {
+              const l1 = dA[l], l2 = dB[l];
+              const ok = (modeR ? ((l1 === o1 && startSt[l1] === 1) || (l2 === o1 && startSt[l2] === 1)) : (l1 === o1 || l2 === o1));
+              if (!ok) return false;
+            }
+            if (has2) {
+              const l1 = dA[l], l2 = dB[l];
+              const ok = (modeR ? ((l1 === o2 && startSt[l1] === 1) || (l2 === o2 && startSt[l2] === 1)) : (l1 === o2 || l2 === o2));
+              if (!ok) return false;
+            }
+          }
+          return true;
+        }
+        function ikBPair(s, d) {
+          // bPairOff[s] 구간을 선형 탐색 (한 첫 음절의 도착 음절 종류는 수십 개라 저렴; 큰 Map 할당을 피한다)
+          for (let p = bPairOff[s], pEnd = bPairOff[s + 1]; p < pEnd; p++) if (bDstArr[p] === d) return p;
+          return -1;
+        }
+        function ikRemoveCycles() {
+          let removedNow = 0;
+          const edges = []; // { a, ap, inW, inR }
+          for (let a = 0; a < N; a++) {
+            if (!isEndNode[a]) continue;
+            for (let k = 0; k < 2; k++) {
+              const ap = k === 0 ? dA[a] : dB[a];
+              if (ap < 0 || startSt[ap] !== 1) continue; // a' 은 라벨 없음
+              const inW = ikInferior(a, ap, false);
+              const inR = ikInferior(a, ap, true);
+              if (inW || inR) edges.push({ a: a, ap: ap, inW: inW, inR: inR });
+            }
+          }
+          // (1) 짝수 개의 루프 지우기: 열등한 두음 간선 a→a' 마다 a'→a 단어 2⌊k/2⌋ 개 제거
+          for (let i = 0; i < edges.length; i++) {
+            const e = edges[i];
+            const pid = ikBPair(e.ap, e.a);
+            if (pid < 0) continue;
+            const k = bAlive[pid];
+            const rm = 2 * Math.floor(k / 2);
+            if (rm > 0) { bAlive[pid] -= rm; bRemoved[pid] += rm; removedNow += rm; }
+          }
+          // (2) 돌림 단어 쌍 제거(정리 10): 같은 게임(W 또는 R)에서 둘 다 열등한 두음 간선 (a→a'),(b→b') 마다
+          //     a'→b 와 b'→a 에서 min(개수) 만큼 지운다.
+          for (let i = 0; i < edges.length; i++) {
+            const e1 = edges[i];
+            for (let j = i + 1; j < edges.length; j++) {
+              const e2 = edges[j];
+              for (let mode = 0; mode < 2; mode++) {
+                const ok1 = mode === 0 ? e1.inW : e1.inR;
+                const ok2 = mode === 0 ? e2.inW : e2.inR;
+                if (!ok1 || !ok2) continue;
+                const p1 = ikBPair(e1.ap, e2.a), p2 = ikBPair(e2.ap, e1.a);
+                if (p1 < 0 || p2 < 0) continue;
+                let c1 = bAlive[p1], c2 = bAlive[p2];
+                if (mode === 1) { // R 그래프: 끝·시작 정점이 모두 미정인 간선만
+                  if (startSt[e1.ap] !== 1 || startSt[e2.ap] !== 1 || endSt[e2.a] !== 1 || endSt[e1.a] !== 1) { c1 = 0; c2 = 0; }
+                }
+                const k = Math.min(c1, c2);
+                if (k <= 0) continue;
+                bAlive[p1] -= k; bRemoved[p1] += k;
+                bAlive[p2] -= k; bRemoved[p2] += k;
+                removedNow += 2 * k;
+              }
+            }
+          }
+          return removedNow;
+        }
+
+        // classify(G): propagate → removeCycles 반복 (더 이상 지울 단어가 없을 때까지)
+        ikPropagateFix();
+        let ikRounds = 0;
+        const ikRemovedTotal0 = ikCountRemoved();
+        for (let round = 0; round < 8; round++) {
+          const rm = ikRemoveCycles();
+          if (rm === 0) break;
+          ikRounds++;
+          ikPropagateFix();
+        }
+        function ikCountRemoved() { let t = 0; for (let p = 0; p < PB; p++) t += bRemoved[p]; return t; }
+        const ikRemovedTotal = ikCountRemoved();
+        const ikRemovedWords = [];
+        if (ikRemovedTotal > 0) {
+          // 제거된 단어(디버그·검증용): bRemoved[p] 만큼 실제 단어 목록에서 앞에서부터
+          for (let s = 0; s < NS; s++) {
+            const ws = firstWids[nodeList[startNode[s]]];
+            for (let p = bPairOff[s]; p < bPairOff[s + 1]; p++) {
+              if (bRemoved[p] <= 0) continue;
+              const d = bDstArr[p]; let left = bRemoved[p];
+              for (let j = ws.length - 1; j >= 0 && left > 0; j--) {
+                const w = wordArr[ws[j]];
+                if (nodeId[w[w.length - 1]] === d) { ikRemovedWords.push(w); left--; }
+              }
+            }
+          }
+        }
+
+        // 최종 정적 분류(baseSt): 미정인 끝 음절 = 루트 음절. 끝 음절 정점이 아닌 노드(단어가 그 음절로 끝나지 않음)는 미정으로 두지 않는다.
+        const baseSt = new Int8Array(N);
+        for (let i = 0; i < N; i++) baseSt[i] = isEndNode[i] ? endSt[i] : 0;
+
+        // 활성 부분그래프: 정적으로 미정(baseSt===1)인 노드만 → 이끼 루트 음절 160개
         const actOfFull = new Int32Array(N); actOfFull.fill(-1);
         const actFull = [];
         for (let i = 0; i < N; i++) if (baseSt[i] === 1) { actOfFull[i] = actFull.length; actFull.push(i); }
         const NA = actFull.length;
         // 활성 노드에서 나가는 쌍(active pair)과, 활성 노드로 들어오는 역방향 목록
+        //  · removeCycles 로 지운 단어 수만큼 쌍의 남은 개수(apCnt0)에서 뺀다 (이 사전에서는 제거 0개)
+        const bRemovedByPair = new Map(); // collapsed pair (n→d) → 지운 단어 수
+        if (ikRemovedTotal > 0) {
+          for (let s = 0; s < NS; s++) {
+            for (let p = bPairOff[s]; p < bPairOff[s + 1]; p++) {
+              if (bRemoved[p] <= 0) continue;
+              const d = bDstArr[p];
+              // 이 첫 음절 s 를 고를 수 있는 끝 음절 n (s ∈ D(n)): predOff[s] 목록
+              for (let r = predOff[s], rEnd = predOff[s + 1]; r < rEnd; r++) {
+                const n = predList[r];
+                // collapsed pair (n → d) 찾기
+                for (let pTag = pairOff[n], pEnd = pairOff[n + 1]; pTag < pEnd; pTag++) {
+                  if (pairDestArr[pTag] === d) { bRemovedByPair.set(pTag, (bRemovedByPair.get(pTag) || 0) + bRemoved[p]); break; }
+                }
+              }
+            }
+          }
+        }
         const pairToAct = new Int32Array(P); pairToAct.fill(-1);
         const apNode = [], apDestAct = [], apCnt0 = [], apDestSt = [];
         for (let pTag = 0; pTag < P; pTag++) {
@@ -2846,9 +3122,11 @@
           if (an < 0) continue;
           const dFull = pairDestArr[pTag];
           const da = actOfFull[dFull];
+          const cnt = pairCnt0[pTag] - (bRemovedByPair.get(pTag) || 0);
+          if (cnt <= 0) continue; // 이 쌍의 단어가 전부 지워졌으면 쌍이 없다
           pairToAct[pTag] = apNode.length;
           apNode.push(an);
-          apCnt0.push(pairCnt0[pTag]);
+          apCnt0.push(cnt);
           if (da >= 0) { apDestAct.push(da); apDestSt.push(1); }
           else { apDestAct.push(-1); apDestSt.push(baseSt[dFull]); }
         }
@@ -2865,12 +3143,16 @@
           const pos = rOff[da] + rCur[da]++;
           rIds[pos] = a; rSrc[pos] = apNodeArr[a];
         }
-        // 활성 초기 카운터 (전체 그래프 전파 결과에서)
+        // 활성 초기 카운터: 활성 부분그래프에서 결정된 이웃(패배/승리) 개수와 미정 이웃 개수
         const actSt0 = new Int8Array(NA); actSt0.fill(1);
         const actCL0 = new Int32Array(NA), actCW0 = new Int32Array(NA), actCU0 = new Int32Array(NA), actDeg0 = new Int32Array(NA);
-        for (let a = 0; a < NA; a++) {
-          const f = actFull[a];
-          actCL0[a] = baseCL[f]; actCW0[a] = baseCW[f]; actCU0[a] = baseCU[f]; actDeg0[a] = baseDeg[f];
+        for (let a = 0; a < AP; a++) {
+          const u = apNodeArr[a];
+          actDeg0[u]++;
+          const da = apDestActArr[a];
+          if (da >= 0) actCU0[u]++;
+          else if (apDestStArr[a] === 0) actCL0[u]++;
+          else actCW0[u]++;
         }
         // 경로 그래프 노드/단어 대응
         const fullOfRoute = new Int32Array(RGE.nodeCount);
@@ -2898,7 +3180,8 @@
           rOff: rOff, rIds: rIds, rSrc: rSrc,
           actSt0: actSt0, actCL0: actCL0, actCW0: actCW0, actCU0: actCU0, actDeg0: actDeg0,
           fullOfRoute: fullOfRoute, actOfRoute: actOfRoute, baseOfRoute: baseOfRoute, widOfRoute: widOfRoute,
-          loopNodesOfAct: loopNodesOfAct, loopSet: loopSet, baseSt: baseSt, baseCounts: { LOSE: 0, UNK: NA, WIN: 0 } };
+          loopNodesOfAct: loopNodesOfAct, loopSet: loopSet, baseSt: baseSt, baseCounts: { LOSE: 0, UNK: NA, WIN: 0 },
+          classifyInfo: { rounds: ikRounds, removedWords: ikRemovedWords, removedCount: ikRemovedTotal, NS: NS, PB: PB } };
         let bl = 0, bw = 0; for (let i = 0; i < N; i++) { if (baseSt[i] === 0) bl++; else if (baseSt[i] === 2) bw++; }
         RGE.FJ.baseCounts = { LOSE: bl, UNK: NA, WIN: bw };
       }
@@ -3117,19 +3400,21 @@
           if (bq >= 0 && pL[bq] === 1) mine--;
           if (mine <= 1) { F++; if (F >= 2) break; }
         }
+        // [5차] 함정 수 T — 이끼 정의 그대로: 첫 음절 a'에 남은 단어가 정확히 2개(지금 말할 단어 포함)이고
+        //   그 둘이 서로 다른 끝 음절로 갈 때. (4차에는 남은 단어 3개 기준으로 세고 있었다)
         let T = 0;
         const fid = RGE.widFirstId[wid];
-        if (B && fid >= 0 && JD.firstLeft[fid] === 3) {
+        if (B && fid >= 0 && JD.firstLeft[fid] === 2) {
           const ws = RGE.firstLists[fid];
-          let d1 = -1, d2 = -1, cnt = 0;
+          let d2 = -1, cnt = 0;
           for (let i = 0; i < ws.length; i++) {
             const w2 = ws[i];
             if (w2 === wid || RS.used[w2]) continue;
             cnt++;
-            if (d1 < 0) d1 = RGE.widDestNode[w2]; else if (d2 < 0) d2 = RGE.widDestNode[w2];
-            if (cnt > 2) break;
+            d2 = RGE.widDestNode[w2];
+            if (cnt > 1) break;
           }
-          if (cnt === 2 && d1 >= 0 && d2 >= 0 && d1 !== d2) T = 1;
+          if (cnt === 1 && d2 >= 0 && d2 !== dest) T = 1;
         }
         const P = RGE.nodePredFirst[dest];
         const base = 2 * (N > 1 ? N : 1) + F;
@@ -7025,6 +7310,25 @@
               edges: s.edges,
               words: s.items.map((it) => ({ w: it.w, badge: it.info.badge, sub: it.info.sub, nextCh: it.nextCh, oppCount: it.oppCount }))
             }))
+          };
+        }
+      };
+
+      // 검증/디버그용: 이끼 classify 정적 분류(미정 = 루트 음절 160개) 확인 — 화면 동작에는 영향 없음
+      window.__classifyDebug = {
+        summary: function () {
+          initRouteEngine();
+          initFullJudge();
+          const FJ = RGE.FJ;
+          const unknown = [];
+          for (let i = 0; i < FJ.N; i++) if (FJ.baseSt[i] === 1) unknown.push(FJ.nodeList[i]);
+          const route = Object.keys(IKKI_ROUTE).concat(Object.keys(IKKI_RARE_ROUTE));
+          return {
+            N: FJ.N, NA: FJ.NA, AP: FJ.AP, counts: FJ.baseCounts,
+            unknown: unknown, routeSyls: route,
+            loopSetSize: FJ.loopSet.size,
+            rounds: FJ.classifyInfo.rounds, removedCount: FJ.classifyInfo.removedCount,
+            removedWords: FJ.classifyInfo.removedWords.slice(), NS: FJ.classifyInfo.NS, PB: FJ.classifyInfo.PB
           };
         }
       };
