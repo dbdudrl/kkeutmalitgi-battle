@@ -4351,8 +4351,22 @@
 
       // 비동기(브라우저) 실행용: 깊은 루트 탐색 예산(ms). AI 대전 20초 뱅크에서도
       // 5초 하한(MIN_TURN_MS)을 넘지 않도록 2.8초로 잡는다.
+      // [8차] 동적 예산 연장: 기본 예산이 끝났을 때 아직 승패가 증명되지 않았고 시계에 여유가 있으면
+      //  같은 탐색을 이어서 최대 7초까지 더 읽는다.
+      //  · AI 대전 타이머 ON: AI 잔량 − 이번 차례에 이미 쓴 시간 − 안전 마진(0.9초) 만큼만 → 시간패 불가.
+      //    (뱅크가 5초 하한에 닿은 뒤에는 여유가 ~3.6초뿐이라 기본 예산만 쓰고 연장하지 않는다)
+      //  · 타이머 OFF·AI 수련(무제한): 최대 7초.
       const AI_ROUTE_BUDGET_MS = 2800;
       const AI_ROUTE_BUDGET_COACH_MS = 3000;
+      const AI_ROUTE_BUDGET_EXT_MAX_MS = 7000;
+      const AI_TURN_SAFETY_MS = 900;
+      function aiTurnMaxSearchMs() {
+        if (!timerEnabled) return AI_ROUTE_BUDGET_EXT_MAX_MS;
+        const elapsed = Math.max(0, Date.now() - (aiBotTurnStartedAt || Date.now()));
+        const avail = aiBotLeftMs - elapsed - AI_TURN_SAFETY_MS;
+        if (avail <= AI_ROUTE_BUDGET_MS) return AI_ROUTE_BUDGET_MS;
+        return Math.min(AI_ROUTE_BUDGET_EXT_MAX_MS, Math.floor(avail));
+      }
 
       function pickAiWord(prevWord, usedSet, opt) {
         const cands = findCandidates(prevWord, usedSet);
@@ -4550,7 +4564,9 @@
       //  · 테스트 하네스(시계 정지): 첫 조각에서 국면 상한까지 진행되고 바로 끝난다.
       //  · wrap(fn): 수련 탭처럼 전역 aiRule·aiDiff를 잠시 바꿔야 하는 호출용 래퍼.
       function pickAiWordAsync(prevWord, usedSet, onDone, opts) {
-        const budget = (opts && opts.budgetMs) || AI_ROUTE_BUDGET_MS;
+        const baseBudget = (opts && opts.budgetMs) || AI_ROUTE_BUDGET_MS;
+        let budget = baseBudget;
+        const maxBudget = Math.max(baseBudget, (opts && opts.maxBudgetMs) || baseBudget);
         const onProgress = opts && opts.onProgress;
         const wrap = (opts && opts.wrap) || function (fn) { return fn(); };
         let first = null;
@@ -4559,7 +4575,7 @@
         const target = first.target;
         let st = null;
         const sOpts = (opts && opts.nodeCap) ? { nodeCap: opts.nodeCap } : null;
-        try { st = routeSearchStart(target, usedSet, budget, sOpts); } catch (e) { st = null; }
+        try { st = routeSearchStart(target, usedSet, baseBudget, sOpts); } catch (e) { st = null; }
         if (!st) {
           let cont = null;
           wrap(function () { cont = pickAiWord(prevWord, usedSet, { skipDfpn: true }); });
@@ -4572,21 +4588,46 @@
           onDone(r);
           return;
         }
-        const deadlineAt = performance.now() + budget + 900;
+        const deadlineAt = performance.now() + maxBudget + 900;
+        const maxTicks = Math.ceil(maxBudget / 25) + 80;
         let ticks = 0;
+        let extended = false;
+        function finishNow() {
+          const res = routeSearchFinish();
+          if (res && res.reason) {
+            res.reason.tier = "dfpn";
+            res.reason.searchBudgetMs = budget;
+            res.reason.extendedSearch = extended;
+          }
+          onDone(res);
+        }
         function step() {
           ticks++;
-          const prog = routeSearchSlice(38, 0);
+          const prog = routeSearchSlice(extended ? 400 : 38, 0);
           if (onProgress) {
-            try { onProgress({ nodes: prog.nodes, elapsedMs: prog.elapsedMs, done: prog.done }); } catch (_) {}
+            try { onProgress({ nodes: prog.nodes, elapsedMs: prog.elapsedMs, done: prog.done, extended: extended }); } catch (_) {}
           }
-          if (prog.done || ticks > 240 || performance.now() > deadlineAt) {
-            const res = routeSearchFinish();
-            if (res && res.reason) res.reason.tier = "dfpn";
-            onDone(res);
+          const hardStop = ticks > maxTicks || performance.now() > deadlineAt;
+          if (!prog.done) {
+            if (hardStop) { finishNow(); return; }
+            setTimeout(step, 0);
             return;
           }
-          setTimeout(step, 0);
+          // [8차] 동적 예산 연장: 기본 예산이 '시간' 때문에 끝났고(다른 상한·무진전이 아님) 아직 미증명이며
+          //  연장 여유가 남아 있으면, 탐색 상태(RS·TT)를 그대로 두고 예산·마감만 늘려 같은 탐색을 이어 간다.
+          if (!extended && !hardStop && prog.elapsedMs >= budget - 2
+              && !prog.provenWin && !prog.provenLoss && !RS.noProgress
+              && maxBudget > budget + 250 && performance.now() < RS.t0 + maxBudget) {
+            extended = true;
+            budget = maxBudget;
+            RS.budgetMs = maxBudget;
+            RS.deadline = RS.t0 + maxBudget;
+            const estCap = Math.round(maxBudget * RGE.FALLBACK_NODES_PER_MS);
+            if (estCap > RS.nodeCap && estCap <= RS.hardCap) RS.nodeCap = estCap;
+            setTimeout(step, 0);
+            return;
+          }
+          finishNow();
         }
         setTimeout(step, 0);
       }
@@ -4987,7 +5028,7 @@
                 aiPromptSub.textContent = `${aiBotName()}: 깊은 수읽기 중… ${p.nodes.toLocaleString()}국면`;
               }
             : null;
-          pickAiWordAsync(word, used, (result) => { finishAiTurnAfterSearch(word, seq, result); }, { onProgress: onProgress });
+          pickAiWordAsync(word, used, (result) => { finishAiTurnAfterSearch(word, seq, result); }, { onProgress: onProgress, maxBudgetMs: aiTurnMaxSearchMs() });
         }, 420);
       });
 
@@ -5845,7 +5886,7 @@
           : null;
         pickAiWordAsync(userWord, used, function (result) {
           coachFinishReply(userWord, seq, used, result);
-        }, { budgetMs: AI_ROUTE_BUDGET_COACH_MS, wrap: wrap, onProgress: onProgress });
+        }, { budgetMs: AI_ROUTE_BUDGET_COACH_MS, maxBudgetMs: AI_ROUTE_BUDGET_EXT_MAX_MS, wrap: wrap, onProgress: onProgress });
       }
 
       function coachFinishReply(userWord, seq, used, result) {
@@ -7638,7 +7679,7 @@
           return out;
         },
         // 테스트용: 비동기 깊은 수읽기(조각 탐색) 프로브 — 진행 콜백·완료 결과를 그대로 노출한다
-        aiPickAsyncProbe: function (prevWord, usedArr, nodeCap) {
+        aiPickAsyncProbe: function (prevWord, usedArr, nodeCap, extraOpts) {
           const out = { progress: [], tick: 0, done: false, word: null, note: '', kind: '' };
           const wrap = function (fn) {
             const sr = aiRule, sd = aiDiff;
@@ -7656,8 +7697,12 @@
             out.rootPn = (typeof RS !== "undefined" && RS.rootPnVal) || 0;
             out.rootDn = (typeof RS !== "undefined" && RS.rootDnVal) || 0;
             out.ttUsed = (typeof RGE !== "undefined" && RGE.ttUsed) || 0;
+            out.searchBudgetMs = (r && r.reason && r.reason.searchBudgetMs) || 0;
+            out.extendedSearch = !!(r && r.reason && r.reason.extendedSearch);
+            out.elapsedMs = (typeof RS !== "undefined" && RS.t0) ? Math.round(performance.now() - RS.t0) : 0;
           }, {
-            budgetMs: AI_ROUTE_BUDGET_COACH_MS,
+            budgetMs: (extraOpts && extraOpts.budgetMs) || AI_ROUTE_BUDGET_COACH_MS,
+            maxBudgetMs: (extraOpts && extraOpts.maxBudgetMs != null) ? extraOpts.maxBudgetMs : AI_ROUTE_BUDGET_EXT_MAX_MS,
             nodeCap: nodeCap || null,
             wrap: wrap,
             onProgress: function (p) { out.tick++; out.progress.push(p.nodes); }
