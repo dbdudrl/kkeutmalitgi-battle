@@ -1799,19 +1799,37 @@
       //  '진짜 중립' 11음절만 남겼다.
       //  [2026-12-31] 그 11음절 중 플레이어(받는 쪽) 필승으로 증명된 윤(→윤업)·십(→십불선업)·현(→현업)을
       //  AI_NEUTRAL_BIASED_SYLS로 옮겨 오프닝 풀에서 제외해, 진짜 미증명 8음절만 남겼다.
+      //  [2026-12-31 6차] ① 두음 구멍 '륜' 제외 — 두음법칙으로 윤과 같은 받는 자리(getDueum('륜')='윤')라
+      //    받는 쪽이 '윤업'으로 즉시 필승한다. 이제 aiOpeningChars(syl)(두음 등가 글자 포함) '전부'가 TRUE이고
+      //    BIASED/PROVEN_WIN 이 아닐 때만 중립으로 본다(아래 aiNeutralSylEligible).
+      //    ② '좌'도 받는 쪽 필승 증명(좌업, 46,825국면)이라 BIASED로 이동. → 진짜 미증명 6음절(견·권·맹·변·준·축)만 남는다.
       //  · AI_NEUTRAL_PROVEN_WIN_SYLS: 이 음절로 끝나는 오프닝을 주면 다음 차례(플레이어)가 df-pn으로 필승.
-      //  · AI_NEUTRAL_BIASED_SYLS: 편향/AI 유리·플레이어 필승으로 제외.
+      //  · AI_NEUTRAL_BIASED_SYLS: 편향/AI 유리·플레이어 필승·두음 구멍으로 제외.
       //      - 유효 루트 응수(즉시 공격·AI 필승 갈래 제외) < 10: 낭(7) 뢰(7) 묘(9) 습(8) 죽(8) 척(9) 춘(9) 희(9)
       //      - AI 즉시 공격·단기 필승 갈래가 25% 이상: 결(7/23) 규(4/15) 직(9/21)
       //      - 듕 함정 루트 보유: 궁 — 궁듕→'듕'(상대 루트 갈래가 '듕깃' 1개뿐인데 그 갈래가 AI 승리 라인)
-      //      - 플레이어(받는 쪽) 필승 증명: 윤(→윤업) 십(→십불선업) 현(→현업)
+      //      - 플레이어(받는 쪽) 필승 증명: 윤(→윤업) 십(→십불선업) 현(→현업) 좌(→좌업)
+      //      - 두음 구멍: 륜(두음=윤 → 받는 쪽이 윤업으로 즉시 필승)
       //  · AI_NEUTRAL_TRUE_SYLS: 유효 루트 응수 ≥10, AI 즉시 공격·필승 갈래 ≤25%, 고갈·단기 df-pn 필승 없음,
-      //    300,000~1,200,000국면 df-pn으로 플레이어 필승·AI 필승 모두 미증명인 8음절.
+      //    300,000~1,200,000국면 df-pn으로 플레이어 필승·AI 필승 모두 미증명이고 두음 등가 글자도 모두 TRUE인 6음절.
       const AI_NEUTRAL_PROVEN_WIN_SYLS = new Set(["궤", "닢", "붕", "송", "식", "잎", "홍", "효", "곬", "삐"]);
-      const AI_NEUTRAL_BIASED_SYLS = new Set(["결", "규", "낭", "뢰", "묘", "습", "죽", "척", "춘", "직", "희", "궁", "윤", "십", "현"]);
-      const AI_NEUTRAL_TRUE_SYLS = new Set(["견", "권", "륜", "맹", "변", "좌", "준", "축"]);
+      const AI_NEUTRAL_BIASED_SYLS = new Set(["결", "규", "낭", "뢰", "묘", "습", "죽", "척", "춘", "직", "희", "궁", "윤", "십", "현", "륜", "좌"]);
+      const AI_NEUTRAL_TRUE_SYLS = new Set(["견", "권", "맹", "변", "준", "축"]);
       const AI_NEUTRAL_SYL_STATS = Object.create(null);
       const AI_NEUTRAL_POOL_PER_SYL = 30; // 음절별로 고르게 담아 매 판 끝 음절이 한쪽으로 쏠리지 않게 한다
+
+      // [6차] 중립 후보 자격: 두음 등가 글자(aiOpeningChars) '전부'가 TRUE 이고 PROVEN_WIN/BIASED·공격·방어가 아닐 것.
+      //  → '륜'처럼 두음법칙으로 '윤'과 같은 받는 자리가 되는 글자는 자동으로 빠진다.
+      function aiNeutralSylEligible(syl) {
+        const chars = aiOpeningChars(syl);
+        for (let i = 0; i < chars.length; i++) {
+          const c = chars[i];
+          if (!AI_NEUTRAL_TRUE_SYLS.has(c)) return false;
+          if (AI_NEUTRAL_PROVEN_WIN_SYLS.has(c) || AI_NEUTRAL_BIASED_SYLS.has(c)) return false;
+          if (aiHasTableEntry(IKKI_ATTACK, c) || aiHasTableEntry(IKKI_MUST_ATTACK, c) || aiHasTableEntry(IKKI_DEFENSE, c)) return false;
+        }
+        return true;
+      }
 
       // 진짜 중립 루트 음절이면 응답 통계 {total, trap, safe}, 아니면 null
       function aiNeutralRootSylStats(syl) {
@@ -1819,12 +1837,7 @@
         if (AI_NEUTRAL_SYL_STATS[key] !== undefined) return AI_NEUTRAL_SYL_STATS[key];
         let res = null;
         if (aiRule === "guel" &&
-            AI_NEUTRAL_TRUE_SYLS.has(syl) &&
-            !AI_NEUTRAL_PROVEN_WIN_SYLS.has(syl) &&
-            !AI_NEUTRAL_BIASED_SYLS.has(syl) &&
-            !aiHasTableEntry(IKKI_ATTACK, syl) &&
-            !aiHasTableEntry(IKKI_MUST_ATTACK, syl) &&
-            !aiHasTableEntry(IKKI_DEFENSE, syl) &&
+            aiNeutralSylEligible(syl) &&
             (aiHasTableEntry(IKKI_ROUTE, syl) || aiHasTableEntry(IKKI_RARE_ROUTE, syl))) {
           const st = aiOpeningReplyStats(syl);
           if (st.total >= AI_OPENING_MIN_REPLIES.guel && st.safe >= AI_OPENING_MIN_SAFE) res = st;
@@ -2136,8 +2149,12 @@
         widNodes: null, widDestNode: null, widDestType: null,
         nodeType: null, nodeMustWids: null, nodeAtkWids: null, nodeQuickWids: null, nodeDestSyls: null,
         z1: null, z2: null, zn1: null, zn2: null,
-        TT: new Map(),
-        TT_MAX: 600000,
+        // [6차] 치환표(TT): 4칸 묶음 × 2^18묶음 = 1,048,576칸 고정 TypedArray.
+        //  전체 clear 없이 탐색량(work) 기반 교체(증명된 값은 work ×4 가중으로 보호) — 이끼 공개 문서 '치환표' 방식.
+        TT_WAYS: 4,
+        TT_BUCKETS: 262144,
+        TT_MASK: 262143,
+        ttLo: null, ttHi: null, ttPn: null, ttDn: null, ttWork: null, ttUsed: 0,
         TT_PACK: 67108864,
         TT_CAP: 67108863,
         // 예산(ms)당 허용 국면 수 기본값 — 시계가 멈춘 환경(테스트)에서의 상한.
@@ -2169,6 +2186,7 @@
       function initRouteEngine() {
         if (RGE.ready) return;
         RGE.ready = true;
+        ttInit();
         const tables = [IKKI_ROUTE, IKKI_RARE_ROUTE];
         const loopTables = [IKKI_LOOP];
         const allTables = [IKKI_ROUTE, IKKI_RARE_ROUTE, IKKI_LOOP];
@@ -2562,6 +2580,7 @@
         t0: 0, budgetMs: 0, deadline: 0, sliceDeadline: 0,
         calibrated: false, timedOut: false,
         rootEdges: 0,
+        rootWeak: false, rootPassIdx: -1,
         rootWid: null, rootDest: null, rootPn: null, rootDn: null,
         rootMeta: null, rootCount: 0, rootPnVal: 1, rootDnVal: 1,
         cWid: [], cDest: [], cPn: [], cDn: [], cScore: [], cStamp: [],
@@ -2587,12 +2606,60 @@
       function rsKey() {
         return ((((RS.h1 >>> 7) & 0x1FFFFFF)) * 134217728) + ((RS.h2 >>> 5) & 0x7FFFFFF);
       }
-      function rsTTStore(key, pn, dn) {
-        const TT = RGE.TT;
-        if (TT.size >= RGE.TT_MAX) TT.clear();
+      // [6차] 치환표(TT) — 이끼 공개 문서 '치환표' 방식
+      //  · 처음부터 정해 둔 고정 크기(2^18 묶음 × 4칸 = 1,048,576칸)라 탐색이 길어져도 메모리가 늘지 않고,
+      //    넘쳐도 전체를 비우지 않는다(5차의 전체 삭제 호출 제거 — 연속 탐색에서 pn/dn 이 누적 진전된다).
+      //  · 열쇠 = 64비트 해시의 하위·상위 32비트 두 Int32. 빈 칸은 hi = -1.
+      //  · 묶음 = 열쇠 하위 비트. 묶음에 빈 칸/같은 열쇠가 있으면 거기에, 꽉 찼으면
+      //    '탐색량(work) × (증명값이면 4)' 이 가장 작은 칸을 덮어쓴다 → 다시 얻기 어려운 증명값이 오래 남는다.
+      //  · 값은 pn·dn 과 그 국면 아래에서 탐색한 국면 수(work). 값이 밀려나도 답은 틀리지 않는다(다시 계산할 뿐).
+      function ttInit() {
+        if (RGE.ttLo) return;
+        const n = RGE.TT_BUCKETS * RGE.TT_WAYS;
+        RGE.ttLo = new Int32Array(n);
+        RGE.ttHi = new Int32Array(n); RGE.ttHi.fill(-1);
+        RGE.ttPn = new Int32Array(n);
+        RGE.ttDn = new Int32Array(n);
+        RGE.ttWork = new Int32Array(n);
+        RGE.ttUsed = 0;
+      }
+      function ttLookup(key) {
+        const lo = key | 0, hi = (key / 4294967296) | 0;
+        const base = (lo & RGE.TT_MASK) << 2;
+        const hiA = RGE.ttHi, loA = RGE.ttLo;
+        for (let i = base; i < base + 4; i++) {
+          if (hiA[i] === hi && loA[i] === lo) return RGE.ttPn[i] * RGE.TT_PACK + RGE.ttDn[i];
+        }
+        return undefined;
+      }
+      function ttStore(key, pn, dn, workAdd) {
         if (pn > RGE.TT_CAP) pn = RGE.TT_CAP;
         if (dn > RGE.TT_CAP) dn = RGE.TT_CAP;
-        TT.set(key, pn * RGE.TT_PACK + dn);
+        const lo = key | 0, hi = (key / 4294967296) | 0;
+        const base = (lo & RGE.TT_MASK) << 2;
+        const hiA = RGE.ttHi, loA = RGE.ttLo, pnA = RGE.ttPn, dnA = RGE.ttDn, wA = RGE.ttWork;
+        let empty = -1, victim = -1, victimCost = 0x7fffffff;
+        for (let i = base; i < base + 4; i++) {
+          const h = hiA[i];
+          if (h === -1) { if (empty < 0) empty = i; continue; }
+          if (h === hi && loA[i] === lo) {
+            pnA[i] = pn; dnA[i] = dn;
+            const w = wA[i] + (workAdd > 0 ? workAdd : 1);
+            wA[i] = w > 0x3fffffff ? 0x3fffffff : w;
+            return;
+          }
+          // 교체 비용 = 탐색량 (증명된 값은 ×4 보호)
+          let wk = wA[i]; if (wk < 1) wk = 1;
+          const cost = wk * ((pnA[i] === 0 || dnA[i] === 0) ? 4 : 1);
+          if (cost < victimCost) { victimCost = cost; victim = i; }
+        }
+        const slot = empty >= 0 ? empty : victim;
+        if (empty >= 0) RGE.ttUsed++;
+        hiA[slot] = hi; loA[slot] = lo; pnA[slot] = pn; dnA[slot] = dn;
+        wA[slot] = workAdd > 0 ? workAdd : 1;
+      }
+      function rsTTStore(key, pn, dn, workAdd) {
+        ttStore(key, pn, dn, workAdd || 1);
       }
 
       function rsApply(wid) {
@@ -3174,7 +3241,34 @@
           for (let i = 0; i < ns.length; i++) { const a = actOfRoute[ns[i]]; if (a >= 0 && arr.indexOf(a) < 0) arr.push(a); }
           loopNodesOfAct[li] = arr;
         }
+        // [6차] 약한 판정(차례 넘기기 홀짝 규칙 · 이끼 문서 '국면 판별과 탐색 줄이기 §3')용 활성 그래프 색인
+        //  · 넘기기 단어 = x에서 두음으로 고를 수 있는 첫 음절로 시작해 다시 x로 끝나는 단어 = 활성 쌍 (x → x)의 남은 개수
+        //  · 일반 수 복귀 가능 여부 = 활성 그래프에서 x로 들어오는 역방향 BFS 로, x의 일반 수 도착 노드에 닿는지
+        const wkPassPair = new Int32Array(NA); wkPassPair.fill(-1);
+        const wkRevCnt = new Int32Array(NA);
+        for (let a = 0; a < AP; a++) {
+          const u = apNodeArr[a], d = apDestActArr[a];
+          if (d < 0) continue;
+          if (d === u) { wkPassPair[u] = a; continue; }
+          wkRevCnt[d]++;
+        }
+        const wkRevOff = new Int32Array(NA + 1);
+        for (let i = 0; i < NA; i++) wkRevOff[i + 1] = wkRevOff[i] + wkRevCnt[i];
+        const wkRevPair = new Int32Array(wkRevOff[NA]);
+        {
+          const cur = new Int32Array(NA);
+          for (let a = 0; a < AP; a++) {
+            const u = apNodeArr[a], d = apDestActArr[a];
+            if (d < 0 || d === u) continue;
+            wkRevPair[wkRevOff[d] + cur[d]++] = a;
+          }
+        }
+        // 활성 쌍은 노드 순서대로 정렬되어 있다(apNodeArr 비내림차순) → 노드별 구간 wkOutOff
+        const wkOutOff = new Int32Array(NA + 1);
+        for (let a = 0; a < AP; a++) wkOutOff[apNodeArr[a] + 1]++;
+        for (let i = 0; i < NA; i++) wkOutOff[i + 1] += wkOutOff[i];
         RGE.FJ = { N: N, M: M, NA: NA, nodeId: nodeId, nodeList: nodeList,
+          wkPassPair: wkPassPair, wkRevOff: wkRevOff, wkRevPair: wkRevPair, wkOutOff: wkOutOff,
           wpA: wpA, wpB: wpB, wpC: wpC, pairToAct: pairToAct,
           apNode: apNodeArr, apDestAct: apDestActArr, apCnt0: apCnt0Arr, apDestSt: apDestStArr, AP: AP,
           rOff: rOff, rIds: rIds, rSrc: rSrc,
@@ -3321,6 +3415,55 @@
         jdRunQueue();
       }
 
+      // ======================================================================
+      // [6차] 약한 판정(차례 넘기기 홀짝 규칙) — 이끼 공개 문서 「국면 판별과 탐색 줄이기 §3」
+      //  끝 음절 x 를 받아 둘 차례일 때, 넘기기 단어(x 에서 고를 수 있는 첫 음절로 시작해 다시 x 로 끝나는 단어)의
+      //  총 개수가 홀수이고, 어떤 일반 수(활성 그래프 x→y, y≠x)를 두어도 그 뒤로 다시 x 로 돌아올 길이 없으면
+      //  둘 차례인 사람이 이긴다.
+      //   · 넘기기 단어 개수 = 활성 쌍 (x→x)의 남은 단어 수(JD.pairCnt).
+      //   · '일반 수로 x 복귀 불가' = 활성 그래프(미정 노드·남은 단어)에서 x 로 들어오는 역방향 BFS 를 돌려,
+      //     x 의 일반 수 도착 노드에 하나도 닿지 않음. (활성 일반 수가 아예 없어도 성립)
+      //   · 단어가 줄수록 길이 사라지므로 이 판정은 '지금 남은 그래프' 기준으로 매번 새로 계산하며,
+      //     어디까지나 '이기는 쪽'만 알려 준다(이기는 수가 일반 수인지 넘기기인지는 알려 주지 않음).
+      // ======================================================================
+      const WK = { seen: null, mark: null, q: null, gen: 0 };
+      function jdWeakWinActive(a) {
+        const FJ = RGE.FJ;
+        if (JD.st[a] !== 1) return false;
+        const pp = FJ.wkPassPair[a];
+        if (pp < 0) return false;
+        const pc = JD.pairCnt;
+        if ((pc[pp] & 1) === 0) return false;
+        if (!WK.seen) { WK.seen = new Int32Array(FJ.NA); WK.mark = new Int32Array(FJ.NA); WK.q = new Int32Array(FJ.NA + 4); }
+        const seen = WK.seen, mark = WK.mark, q = WK.q;
+        let gen = ++WK.gen;
+        if (gen > 0x3fffffff) { seen.fill(0); mark.fill(0); gen = WK.gen = 1; }
+        const apNode = FJ.apNode, apDest = FJ.apDestAct, outOff = FJ.wkOutOff;
+        let anyGen = false;
+        for (let e = outOff[a], eEnd = outOff[a + 1]; e < eEnd; e++) {
+          const d = apDest[e];
+          if (d < 0 || d === a) continue;
+          if (pc[e] <= 0) continue;
+          mark[d] = gen; anyGen = true;
+        }
+        if (!anyGen) return true; // 남은 활성 일반 수가 없다 → 넘기기 홀수만으로 승리
+        const revOff = FJ.wkRevOff, revPair = FJ.wkRevPair;
+        let qh = 0, qt = 0;
+        seen[a] = gen; q[qt++] = a;
+        while (qh < qt) {
+          const v = q[qh++];
+          for (let e = revOff[v], eEnd = revOff[v + 1]; e < eEnd; e++) {
+            const p = revPair[e];
+            if (pc[p] <= 0) continue;
+            const u = apNode[p];
+            if (seen[u] === gen) continue;
+            if (mark[u] === gen) return false; // 일반 수 도착 노드가 x 로 돌아올 수 있다
+            seen[u] = gen; q[qt++] = u;
+          }
+        }
+        return true;
+      }
+
       // 경로 노드의 판별 상태 읽기 (활성 노드면 JD.st, 확정 노드면 정적 값)
       function jdLabel(routeNode) {
         if (routeNode >= RGE.nodeCount) {
@@ -3451,7 +3594,6 @@
         const pL = JD.pairLeft, used = RS.used;
         const pOff = RGE.pairOff, pDest = RGE.pairDest, pWids = RGE.pairWids;
         const z1 = RGE.z1, z2 = RGE.z2, zn1 = RGE.zn1, zn2 = RGE.zn2;
-        const TT = RGE.TT, PACK = RGE.TT_PACK;
         let nc = 0;
         for (let p = pOff[node], pEnd = pOff[node + 1]; p < pEnd; p++) {
           if (pL[p] <= 0) continue;
@@ -3468,10 +3610,10 @@
             const chH1 = baseH1 ^ (zn1[dest] | 0) ^ z1[wid];
             const chH2 = baseH2 ^ (zn2[dest] | 0) ^ z2[wid];
             const ck = (((chH1 >>> 7) & 0x1FFFFFF) * 134217728) + ((chH2 >>> 5) & 0x7FFFFFF);
-            const tv = TT.get(ck);
+            const tv = ttLookup(ck);
             if (tv !== undefined) {
-              const tp = Math.floor(tv / PACK);
-              const td2 = tv - tp * PACK;
+              const tp = Math.floor(tv / RGE.TT_PACK);
+              const td2 = tv - tp * RGE.TT_PACK;
               pn0 = tp; dn0 = td2;
               if (pn0 === 0) sc = 1500000000;
               else if (dn0 === 0) sc = -1500000000;
@@ -3484,7 +3626,7 @@
               rsMoveHeur(wid, dest, p);
               pn0 = HEUR.pn; dn0 = HEUR.dn; sc = HEUR.sc;
               // 초깃값을 치환표에 기록 → 다음 확장 때 다시 계산하지 않는다 (탐색 진행 시 실제 값으로 덮어씀)
-              if (RGE.TT.size < RGE.TT_MAX) RGE.TT.set(ck, pn0 * PACK + dn0);
+              ttStore(ck, pn0, dn0, 0);
             }
           }
           cWid[nc] = wid; cDest[nc] = dest; cPn[nc] = pn0; cDn[nc] = dn0; cScore[nc] = sc;
@@ -3512,7 +3654,7 @@
         const INF = RS.INF, UNB = RS.UNB;
         let sp = 0;
         let node = node0, depth = depth0, thPn = thPn0, thDn = thDn0;
-        let resPn = 0, resDn = 0;
+        let resPn = 0, resDn = 0, resWork = 1;
         let cur = null;
         for (;;) {
           if (cur === null) {
@@ -3533,12 +3675,19 @@
               return;
             }
             const key0 = rsKey();
-            const jst = jdLabel(node);
-            if (jst === 0) { rsTTStore(key0, INF, 0); resPn = INF; resDn = 0; }
-            else if (jst === 2) { rsTTStore(key0, 0, INF); resPn = 0; resDn = INF; }
+            let jst = jdLabel(node);
+            if (jst === 1 && node < RGE.FJ.actOfRoute.length) {
+              // [6차] 약한 판정(차례 넘기기 홀짝 규칙): 이 국면에서 둘 차례인 사람이 필승이면 바로 (0, ∞) 로 증명
+              //  (넘기기 단어가 있는 음절은 활성 노드 160개 중 21개뿐이라, 그때만 함수를 부른다)
+              const wa = RGE.FJ.actOfRoute[node];
+              if (wa >= 0 && RGE.FJ.wkPassPair[wa] >= 0 && jdWeakWinActive(wa)) jst = 2;
+            }
+            resWork = 1;
+            if (jst === 0) { rsTTStore(key0, INF, 0, 1); resPn = INF; resDn = 0; }
+            else if (jst === 2) { rsTTStore(key0, 0, INF, 1); resPn = 0; resDn = INF; }
             else {
               const baseH1 = RS.h1 ^ RGE.zn1[node], baseH2 = RS.h2 ^ RGE.zn2[node];
-              const TV = RGE.TT.get(key0);
+              const TV = ttLookup(key0);
               let skipped = false;
               if (TV !== undefined) {
                 const tp0 = Math.floor(TV / RGE.TT_PACK);
@@ -3548,7 +3697,7 @@
               if (!skipped) {
                 const nc = rsExpand(node, depth, baseH1, baseH2);
                 if (nc === 0) {
-                  rsTTStore(key0, INF, INF); resPn = INF; resDn = INF;
+                  rsTTStore(key0, INF, INF, 1); resPn = INF; resDn = INF;
                 } else {
                   const pnA = RS.cPn[depth], dnA = RS.cDn[depth];
                   let minDn = INF, maxPn = 0, open = 0;
@@ -3559,14 +3708,14 @@
                   }
                   const myPn = minDn;
                   const myDn = open === 0 ? 0 : Math.min(INF, maxPn + open - 1);
-                  rsTTStore(key0, myPn, myDn);
-                  if (myPn === 0 || myDn === 0) { resPn = myPn; resDn = myDn; }
+                  rsTTStore(key0, myPn, myDn, 1);
+                  if (myPn === 0 || myDn === 0) { resPn = myPn; resDn = myDn; resWork = 1; }
                   else {
                     let fr = RS_FRAMES[sp];
-                    if (!fr) { fr = RS_FRAMES[sp] = { node: 0, depth: 0, thPn: 0, thDn: 0, nc: 0, myPn: 0, myDn: 0, open: 0, guard: 0, stall: 0, key0: 0, baseH1: 0, baseH2: 0, bestI: 0, wid: 0, prevPn: 0, prevDn: 0, phase: 0 }; }
+                    if (!fr) { fr = RS_FRAMES[sp] = { node: 0, depth: 0, thPn: 0, thDn: 0, nc: 0, myPn: 0, myDn: 0, open: 0, guard: 0, stall: 0, key0: 0, baseH1: 0, baseH2: 0, bestI: 0, wid: 0, prevPn: 0, prevDn: 0, phase: 0, wAcc: 0 }; }
                     fr.node = node; fr.depth = depth; fr.thPn = thPn; fr.thDn = thDn; fr.nc = nc;
                     fr.myPn = myPn; fr.myDn = myDn; fr.open = open; fr.guard = 0; fr.stall = 0;
-                    fr.key0 = key0; fr.baseH1 = baseH1; fr.baseH2 = baseH2; fr.phase = 0;
+                    fr.key0 = key0; fr.baseH1 = baseH1; fr.baseH2 = baseH2; fr.phase = 0; fr.wAcc = 0;
                     cur = fr;
                     continue;
                   }
@@ -3593,6 +3742,7 @@
               for (let k = sp - 1; k >= 0; k--) rsUndo(RS_FRAMES[k].wid);
               return;
             }
+            cur.wAcc += resWork;
             const bestI = cur.bestI;
             const nPn = resPn, nDn = resDn;
             pnA[bestI] = nPn; dnA[bestI] = nDn;
@@ -3604,11 +3754,11 @@
             }
             const newDn = newOpen === 0 ? 0 : Math.min(INF, newMax + newOpen - 1);
             if (newPn === cur.myPn && newDn === cur.myDn && nPn === cur.prevPn && nDn === cur.prevDn) {
-              if (++cur.stall > 1000000) { resPn = cur.myPn; resDn = cur.myDn; cur = null; if (sp === 0) { RS.rPn = resPn; RS.rDn = resDn; return; } sp--; cur = RS_FRAMES[sp]; cur.phase = 1; continue; }
+              if (++cur.stall > 1000000) { resPn = cur.myPn; resDn = cur.myDn; resWork = cur.wAcc + 1; cur = null; if (sp === 0) { RS.rPn = resPn; RS.rDn = resDn; return; } sp--; cur = RS_FRAMES[sp]; cur.phase = 1; continue; }
             } else cur.stall = 0;
             cur.myPn = newPn; cur.myDn = newDn; cur.open = newOpen;
-            rsTTStore(cur.key0, cur.myPn, cur.myDn);
-            if (cur.myPn === 0 || cur.myDn === 0) { resPn = cur.myPn; resDn = cur.myDn; cur = null; if (sp === 0) { RS.rPn = resPn; RS.rDn = resDn; return; } sp--; cur = RS_FRAMES[sp]; cur.phase = 1; continue; }
+            rsTTStore(cur.key0, cur.myPn, cur.myDn, cur.wAcc + 1);
+            if (cur.myPn === 0 || cur.myDn === 0) { resPn = cur.myPn; resDn = cur.myDn; resWork = cur.wAcc + 1; cur = null; if (sp === 0) { RS.rPn = resPn; RS.rDn = resDn; return; } sp--; cur = RS_FRAMES[sp]; cur.phase = 1; continue; }
           }
 
           // ===== 프레임 루프 머리 (이끼 df-pn 의사코드 그대로) =====
@@ -3661,8 +3811,8 @@
               }
             }
             if (done) {
-              rsTTStore(cur.key0, cur.myPn, cur.myDn);
-              resPn = cur.myPn; resDn = cur.myDn; cur = null;
+              rsTTStore(cur.key0, cur.myPn, cur.myDn, cur.wAcc + 1);
+              resPn = cur.myPn; resDn = cur.myDn; resWork = cur.wAcc + 1; cur = null;
               if (sp === 0) { RS.rPn = resPn; RS.rDn = resDn; return; }
               sp--; cur = RS_FRAMES[sp]; cur.phase = 1;
               continue;
@@ -3960,7 +4110,6 @@
         RS.rootDn = new Int32Array(n);
         RS.rootMeta = new Array(n);
         RS.rootCount = n;
-        const TT = RGE.TT, PACK = RGE.TT_PACK;
         RS.rootPair = new Int32Array(n);
         for (let i = 0; i < n; i++) {
           const sc = setup.rootScored[i];
@@ -3977,10 +4126,10 @@
             const chH1 = h1 ^ RGE.zn1[dest] ^ RGE.z1[wid];
             const chH2 = h2 ^ RGE.zn2[dest] ^ RGE.z2[wid];
             const ck = (((chH1 >>> 7) & 0x1FFFFFF) * 134217728) + ((chH2 >>> 5) & 0x7FFFFFF);
-            const tv = TT.get(ck);
+            const tv = ttLookup(ck);
             if (tv !== undefined) {
-              const tp = Math.floor(tv / PACK);
-              pn0 = tp; dn0 = tv - tp * PACK;
+              const tp = Math.floor(tv / RGE.TT_PACK);
+              pn0 = tp; dn0 = tv - tp * RGE.TT_PACK;
             } else {
               // 루트 후보의 (첫 음절 → dest) 쌍 찾기 → 이끼식 초깃값
               let pidx = -1;
@@ -4005,6 +4154,19 @@
           if (rootDn > RGE.INF) rootDn = RGE.INF;
         }
         RS.rootPnVal = rootPn; RS.rootDnVal = rootDn;
+        // [6차] 루트 약한 판정(차례 넘기기 홀짝): AI 가 받은 루트 국면이 이 규칙으로 필승이면 표시해 둔다.
+        //  (루트는 이기는 수가 일반 수인지 넘기기인지 모르므로, 일반 수가 모두 상대 승리로 증명됐을 때만 넘기기 단어를 고른다)
+        RS.rootWeak = false; RS.rootPassIdx = -1;
+        {
+          const rl0 = jdLabel(startNode);
+          if (rl0 === 1 && startNode < RGE.FJ.actOfRoute.length) {
+            const ra0 = RGE.FJ.actOfRoute[startNode];
+            if (ra0 >= 0 && jdWeakWinActive(ra0)) {
+              RS.rootWeak = true;
+              for (let i = 0; i < n; i++) if (RS.rootMeta[i].destSyl === startChar) { RS.rootPassIdx = i; break; }
+            }
+          }
+        }
         RS.noProgress = false;
         return { done: false };
       }
@@ -4047,6 +4209,23 @@
               word: m.word,
               note: m.safe < 0 ? `df-pn 돌림(루프) 필승! (${nodes}국면 탐색)` : `df-pn 필승 증명! (${nodes}국면 탐색 · 상대 안전 갈래 ${m.safe}개)`,
               reason: { kind: "dfpn-win", nodes: nodes, rootEdges: RS.rootEdges, pn: rPn[i], dn: rDn[i], dest: m.destSyl, replyDests: m.replyDests, safeReplies: m.safe, routeLeft: m.routeLeft, nps: nps }
+            };
+          }
+        }
+        // 1-b) [6차] 약한 판정(차례 넘기기 홀짝): 루트가 필승이고 모든 일반 수가 '상대 승리'로 증명됐으면
+        //      남은 넘기기 단어가 이기는 수다(넘기기 개수 홀수 · 일반 수로 루트 음절 복귀 불가).
+        if (RS.rootWeak && RS.rootPassIdx >= 0) {
+          let allGenLose = true;
+          for (let i = 0; i < rc; i++) {
+            if (i === RS.rootPassIdx) continue;
+            if (rPn[i] !== 0) { allGenLose = false; break; }
+          }
+          if (allGenLose) {
+            const pm = meta[RS.rootPassIdx];
+            return {
+              word: pm.word,
+              note: `약한 판정(넘기기 홀짝) 필승! (${nodes}국면 탐색 · 일반 수는 모두 상대 승리, 남은 넘기기 단어 홀수)`,
+              reason: { kind: "dfpn-win", nodes: nodes, rootEdges: RS.rootEdges, pn: rPn[RS.rootPassIdx], dn: 0, dest: pm.destSyl, replyDests: pm.replyDests, safeReplies: pm.safe, routeLeft: pm.routeLeft, nps: nps, weakPass: true }
             };
           }
         }
@@ -4098,6 +4277,23 @@
           for (let g = 0; g < 8; g++) { if (routeSearchSlice(0, 0).done) break; }
         }
         return routeSearchFinish();
+      }
+
+      // [6차] 돌림 단어 w 의 상쇄 여부 — RGE.loopPartners 와 같은 정의(초기화는 initRouteEngine)
+      //  · 짝이 아직 남아 있으면 상쇄되어 수에서 빠진다(이끼 돌림 쌍 제거) → 고수 봇은 이런 수를 두지 않는다.
+      //  · 돌림 단어가 아니면 false.
+      function aiIsCancelledLoopWord(w, usedSet) {
+        initRouteEngine();
+        const wid = RGE.wordId[w];
+        if (wid === undefined) return false;
+        const li = RGE.loopIdxOfWid[wid];
+        if (li < 0) return false;
+        const ps = RGE.loopPartners[li];
+        for (let k = 0; k < ps.length; k++) if (!usedSet.has(RGE.wordStr[ps[k]])) return true;
+        return false;
+      }
+      function aiLoopWordAllPartnersUsed(w, usedSet) {
+        return !aiIsCancelledLoopWord(w, usedSet);
       }
 
       // df-pn 없이 후보 단어들 중에서 골라야 할 때(루트 단어 fallback 등): 상대 압박이 가장 큰 수를 고른다.
@@ -4230,7 +4426,17 @@
             };
             addRouteWords(IKKI_ROUTE[ch], "major", 0);
             addRouteWords(IKKI_RARE_ROUTE[ch], "rare", 1);
-            addRouteWords(IKKI_LOOP[ch], "loop", 2);
+            // [6차] 돌림(루프) 단어는 rsRootMoveList 와 같은 짝 상쇄 규칙을 적용한다:
+            //  짝 단어가 아직 남아 있으면 서로 상쇄되어 수에서 빠지므로 후보에 넣지 않는다(짝을 헌납하는 수 방지).
+            if (IKKI_LOOP[ch]) {
+              const lws = IKKI_LOOP[ch];
+              for (let i = 0; i < lws.length; i++) {
+                const w = lws[i];
+                if (usedSet.has(w) || !DICT_SET.has(w)) continue;
+                if (!aiLoopWordAllPartnersUsed(w, usedSet)) continue;
+                routePool.push({ w: w, type: "loop", typeRank: 2, syllable: ch });
+              }
+            }
           }
           if (routePool.length > 0) {
             const bestRoute = scoreAiCandidatesByPressure(routePool, usedSet);
@@ -4240,12 +4446,25 @@
         }
 
         // 3) Group ALL candidates by destination syllable & score by danger + squeeze
+        //  [6차] 고수 봇은 짝이 남아 상쇄된 돌림 단어를 fallback 에서도 고르지 않는다(5차엔 여기서 업축·읍례를 다시 골랐다).
         const byDest = Object.create(null);
+        const hardGuelBot = aiDiff === "hard" && (aiRule === "guel" || aiRule === "norule");
+        let skippedLoop = 0;
         for (let i = 0; i < cands.length; i++) {
           const w = cands[i];
+          if (hardGuelBot && aiIsCancelledLoopWord(w, usedSet)) { skippedLoop++; continue; }
           const dest = aiRule === "front" ? w[0] : w[w.length - 1];
           if (!byDest[dest]) byDest[dest] = [];
           byDest[dest].push(w);
+        }
+        if (skippedLoop > 0 && Object.keys(byDest).length === 0) {
+          // 남은 후보가 전부 상쇄된 돌림 단어뿐이면 어쩔 수 없이 그대로 쓴다
+          for (let i = 0; i < cands.length; i++) {
+            const w = cands[i];
+            const dest = aiRule === "front" ? w[0] : w[w.length - 1];
+            if (!byDest[dest]) byDest[dest] = [];
+            byDest[dest].push(w);
+          }
         }
 
         const destKeys = Object.keys(byDest);
@@ -4950,12 +5169,7 @@
       function coachNeutralRootSylStats(syl) {
         if (COACH_NEUTRAL_STATS[syl] !== undefined) return COACH_NEUTRAL_STATS[syl];
         let res = null;
-        if (AI_NEUTRAL_TRUE_SYLS.has(syl) &&
-            !AI_NEUTRAL_PROVEN_WIN_SYLS.has(syl) &&
-            !AI_NEUTRAL_BIASED_SYLS.has(syl) &&
-            !aiHasTableEntry(IKKI_ATTACK, syl) &&
-            !aiHasTableEntry(IKKI_MUST_ATTACK, syl) &&
-            !aiHasTableEntry(IKKI_DEFENSE, syl) &&
+        if (aiNeutralSylEligible(syl) &&
             (aiHasTableEntry(IKKI_ROUTE, syl) || aiHasTableEntry(IKKI_RARE_ROUTE, syl))) {
           const st = coachSyllableReplyStats(syl);
           if (st.total >= AI_OPENING_MIN_REPLIES.guel && st.safe >= AI_OPENING_MIN_SAFE) res = st;
@@ -4964,7 +5178,7 @@
         return res;
       }
 
-      // 진짜 중립 루트 음절 전체 목록 (구엜룰 기준 8개 · AI_NEUTRAL_TRUE_SYLS 와 자동 일치)
+      // 진짜 중립 루트 음절 전체 목록 (구엜룰 기준 6개 · AI_NEUTRAL_TRUE_SYLS 와 자동 일치)
       let COACH_NEUTRAL_SYLS = null;
       function coachNeutralRootSylList() {
         if (COACH_NEUTRAL_SYLS) return COACH_NEUTRAL_SYLS;
@@ -7405,6 +7619,11 @@
             out.note = r ? (r.note || "") : "";
             out.kind = (r && r.reason && r.reason.kind) || "";
             out.nodes = (r && r.reason && r.reason.nodes) || 0;
+            out.pn = (r && r.reason && r.reason.pn) || 0;
+            out.dn = (r && r.reason && r.reason.dn) || 0;
+            out.rootPn = (typeof RS !== "undefined" && RS.rootPnVal) || 0;
+            out.rootDn = (typeof RS !== "undefined" && RS.rootDnVal) || 0;
+            out.ttUsed = (typeof RGE !== "undefined" && RGE.ttUsed) || 0;
           }, {
             budgetMs: AI_ROUTE_BUDGET_COACH_MS,
             nodeCap: nodeCap || null,
