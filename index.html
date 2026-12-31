@@ -2520,6 +2520,11 @@
           }
           const pNodeArr = new Int32Array(P);
           for (let p = 0; p < P; p++) pNodeArr[p] = pNode[p];
+          // [7차] dest 로 끝나는 쌍 목록 (동적 P 계산용)
+          const destPairs = new Array(totalNodes);
+          for (let n = 0; n < totalNodes; n++) destPairs[n] = [];
+          for (let p = 0; p < P; p++) destPairs[pDest[p]].push(p);
+          RGE.destPairs = destPairs;
           const selfPairs = new Array(totalNodes);
           for (let n = 0; n < totalNodes; n++) selfPairs[n] = [];
           for (let p = 0; p < P; p++) if (pDest[p] === pNodeArr[p]) selfPairs[pNodeArr[p]].push(p);
@@ -3520,31 +3525,57 @@
       //   S = 상대에게 넘기기 단어(자기 자신으로 돌아오는 단어)가 남음 · T = 함정 수
       function rsMoveHeur(wid, dest, pIdx) {
         const INF = RS.INF;
-        const pL = JD.pairLeft, nPO = JD.nodePairOpen;
+        const pL = JD.pairLeft;
         const qW = RGE.pairBack[pIdx];
         const B = qW >= 0 ? 1 : 0;
-        let N = nPO[dest];
-        if (B && pL[qW] === 1) N--;
-        if (N < 0) N = 0;
+        const selfNode = RGE.pairNode[pIdx];
+        const pOff = RGE.pairOff, pDest = RGE.pairDest;
+        function cntAfter(q) { let c = pL[q]; if (q === pIdx && dest === selfNode) c--; return c; }
+        // N: dest에서 상대가 고를 수 있는 (첫 음절, 끝 음절) 쌍 중 미정(unknown)으로 가는 것만 (판별로 지운 부분 제외)
+        let N = 0;
+        for (let q = pOff[dest], qEnd = pOff[dest + 1]; q < qEnd; q++) {
+          if (cntAfter(q) <= 0) continue;
+          if (jdLabel(pDest[q]) !== 1) continue;
+          N++;
+        }
+        // S: dest의 넘기기 단어 남음 (쓴 뒤 기준)
         let S = 0;
         const sp = RGE.selfPairs[dest];
         for (let i = 0; i < sp.length; i++) {
-          const q = sp[i]; let cnt = pL[q]; if (q === qW) cnt--;
-          if (cnt > 0) { S = 1; break; }
+          if (cntAfter(sp[i]) > 0) { S = 1; break; }
         }
+        // F: 상대 응수 중 그 뒤 우리가 둘 수 있는 수가 하나 이하가 되는 응수의 개수 (최대 2)
         let F = 0;
-        const pOff = RGE.pairOff, pDest = RGE.pairDest, pBack = RGE.pairBack;
         for (let q = pOff[dest], qEnd = pOff[dest + 1]; q < qEnd; q++) {
-          let cnt = pL[q]; if (q === qW) cnt--;
-          if (cnt <= 0) continue;
+          const cq = cntAfter(q); if (cq <= 0) continue;
           const z = pDest[q];
-          let mine = nPO[z];
-          const bq = pBack[q];
-          if (bq >= 0 && pL[bq] === 1) mine--;
+          if (jdLabel(z) !== 1) continue;
+          let mine = 0;
+          for (let r = pOff[z], rEnd = pOff[z + 1]; r < rEnd; r++) {
+            let cr = pL[r]; if (r === q && z === dest) cr--;
+            if (cr <= 0) continue;
+            if (jdLabel(pDest[r]) !== 1) continue;
+            mine++; if (mine > 1) break;
+          }
           if (mine <= 1) { F++; if (F >= 2) break; }
         }
-        // [5차] 함정 수 T — 이끼 정의 그대로: 첫 음절 a'에 남은 단어가 정확히 2개(지금 말할 단어 포함)이고
-        //   그 둘이 서로 다른 끝 음절로 갈 때. (4차에는 남은 단어 3개 기준으로 세고 있었다)
+        // P: dest로 끝나는 남은 단어들의 서로 다른 첫 음절 수 (동적 · 판별로 지운 부분 제외)
+        let P = 0;
+        {
+          const arr = RGE.destPairs ? RGE.destPairs[dest] : null;
+          if (arr) {
+            const seenFc = RS._fcSeen || (RS._fcSeen = Object.create(null));
+            const gen = (RS._fcGen = (RS._fcGen || 0) + 1);
+            for (let i = 0; i < arr.length; i++) {
+              const q = arr[i];
+              if (cntAfter(q) <= 0) continue;
+              const fc = RGE.pairFirst[q];
+              if (seenFc[fc] === gen) continue;
+              seenFc[fc] = gen; P++;
+            }
+          } else P = RGE.nodePredFirst[dest];
+        }
+        // T: 함정 수 — 첫 음절 a'에 남은 단어가 정확히 2개(지금 말할 단어 포함)이고 서로 다른 끝 음절로 갈 때
         let T = 0;
         const fid = RGE.widFirstId[wid];
         if (B && fid >= 0 && JD.firstLeft[fid] === 2) {
@@ -3559,7 +3590,6 @@
           }
           if (cnt === 1 && d2 >= 0 && d2 !== dest) T = 1;
         }
-        const P = RGE.nodePredFirst[dest];
         const base = 2 * (N > 1 ? N : 1) + F;
         let pn0 = 1, dn0 = base;
         if (S) dn0 = dn0 * 2 + 8;
@@ -3632,11 +3662,13 @@
           cWid[nc] = wid; cDest[nc] = dest; cPn[nc] = pn0; cDn[nc] = dn0; cScore[nc] = sc;
           nc++;
         }
-        // 무브 오더링 (점수 오름차순)
+        // 무브 오더링 (점수 오름차순 · 동점이면 첫 음절 이름순 → 끝 음절 이름순)
+        const wStrO = RGE.wordStr, nStrO = RGE.nodes;
         for (let i = 1; i < nc; i++) {
           const tw = cWid[i], td3 = cDest[i], tpn = cPn[i], tdn = cDn[i], ts = cScore[i];
+          const tfc = wStrO[tw].charAt(0), tds = nStrO[td3];
           let j = i - 1;
-          while (j >= 0 && cScore[j] > ts) {
+          while (j >= 0 && (cScore[j] > ts || (cScore[j] === ts && (wStrO[cWid[j]].charAt(0) > tfc || (wStrO[cWid[j]].charAt(0) === tfc && nStrO[cDest[j]] > tds))))) {
             cWid[j + 1] = cWid[j]; cDest[j + 1] = cDest[j]; cPn[j + 1] = cPn[j]; cDn[j + 1] = cDn[j]; cScore[j + 1] = cScore[j];
             j--;
           }
