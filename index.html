@@ -1231,6 +1231,9 @@
   <script src="words.js"></script>
   <script>
     (function () {
+      // [13차] 이 인라인 스크립트 자신의 소스 — Blob Web Worker 에 엔진 구간(DFPN-ENGINE 표식 사이)을
+      //  그대로 넘기기 위해 로드 시 1회 캡처한다(테스트 하네스처럼 currentScript 가 없으면 빈 문자열 → Worker 비활성·fallback).
+      const __MAIN_SCRIPT_TEXT = (typeof document !== "undefined" && document.currentScript && document.currentScript.textContent) || "";
       const ALL_LIST = window.GUEL_WORDS_STR ? window.GUEL_WORDS_STR.split("|") : [];
       const DICT_SET = new Set();
       const IKKI_MUST_ATTACK = window.IKKI_MUST_ATTACK || {};
@@ -1249,28 +1252,6 @@
         const f = w[0], l = w[w.length - 1];
         (BY_FIRST[f] || (BY_FIRST[f] = [])).push(w);
         (BY_LAST[l] || (BY_LAST[l] = [])).push(w);
-      }
-
-      function getDueum(ch) {
-        if (!ch) return null;
-        const code = ch.charCodeAt(0);
-        if (code < 0xAC00 || code > 0xD7A3) return null;
-        const idx = code - 0xAC00;
-        const cho = Math.floor(idx / (21 * 28));
-        const jung = Math.floor((idx % (21 * 28)) / 28);
-        const jong = idx % 28;
-        const isY = (jung === 2 || jung === 3 || jung === 6 || jung === 7 || jung === 12 || jung === 17 || jung === 20);
-        const isLtoN = (jung === 0 || jung === 1 || jung === 8 || jung === 11 || jung === 13 || jung === 18);
-        if (cho === 5) { // ㄹ
-          if (isY) return String.fromCharCode(0xAC00 + (11 * 21 + jung) * 28 + jong);
-          if (isLtoN) return String.fromCharCode(0xAC00 + (2 * 21 + jung) * 28 + jong);
-          return null;
-        }
-        // [5차] 표준 두음법칙: ㄴ은 '녀·뇨·뉴·니'(ㅕ·ㅛ·ㅠ·ㅣ)에서만 ㅇ으로 (냐→야, 녜→예 같은 과잉 적용 제거 — 이끼 엔진 분류와 일치)
-        if (cho === 2 && (jung === 6 || jung === 12 || jung === 17 || jung === 20)) { // ㄴ
-          return String.fromCharCode(0xAC00 + (11 * 21 + jung) * 28 + jong);
-        }
-        return null;
       }
 
       // Precompute reverse dueum map: revDueum[target] = [source1, source2, ...]
@@ -1967,19 +1948,34 @@
         return { word, note: "평범한 시작 단어" };
       }
 
+      /*<<DFPN-ENGINE-BEGIN>>*/
+      // [13차 Worker] 이 표식 사이의 코드만 잘라 Blob Web Worker 안에서 그대로 실행한다(메인 스레드·Worker 동일 엔진).
+      //  · Worker 에서도 실행되는 구간이므로 DOM(window/document)·UI 접근을 넣지 않는다.
+      //  · 데이터(ALL_LIST·IKKI_*·BY_FIRST·BY_LAST)는 Worker 초기화 메시지로 1회 전달받는다.
+      function getDueum(ch) {
+        if (!ch) return null;
+        const code = ch.charCodeAt(0);
+        if (code < 0xAC00 || code > 0xD7A3) return null;
+        const idx = code - 0xAC00;
+        const cho = Math.floor(idx / (21 * 28));
+        const jung = Math.floor((idx % (21 * 28)) / 28);
+        const jong = idx % 28;
+        const isY = (jung === 2 || jung === 3 || jung === 6 || jung === 7 || jung === 12 || jung === 17 || jung === 20);
+        const isLtoN = (jung === 0 || jung === 1 || jung === 8 || jung === 11 || jung === 13 || jung === 18);
+        if (cho === 5) { // ㄹ
+          if (isY) return String.fromCharCode(0xAC00 + (11 * 21 + jung) * 28 + jong);
+          if (isLtoN) return String.fromCharCode(0xAC00 + (2 * 21 + jung) * 28 + jong);
+          return null;
+        }
+        // [5차] 표준 두음법칙: ㄴ은 '녀·뇨·뉴·니'(ㅕ·ㅛ·ㅠ·ㅣ)에서만 ㅇ으로 (냐→야, 녜→예 같은 과잉 적용 제거 — 이끼 엔진 분류와 일치)
+        if (cho === 2 && (jung === 6 || jung === 12 || jung === 17 || jung === 20)) { // ㄴ
+          return String.fromCharCode(0xAC00 + (11 * 21 + jung) * 28 + jong);
+        }
+        return null;
+      }
+
       // Build syllable-to-destination edge table for fast df-pn search
       const DEST_EDGES = Object.create(null);
-      for (const ch in BY_FIRST) {
-        const list = BY_FIRST[ch];
-        const byD = Object.create(null);
-        for (let i = 0; i < list.length; i++) {
-          const w = list[i];
-          const d = w[w.length - 1];
-          if (!byD[d]) byD[d] = [];
-          byD[d].push(w);
-        }
-        DEST_EDGES[ch] = Object.keys(byD).map((d) => ({ dest: d, words: byD[d] }));
-      }
 
       // limit: 돌려줄 갈래 수 상한 (0·생략이면 전부).
       //  · 상대 차례(depth 1)에서는 상대 응수를 하나라도 빠뜨리면 거짓 승리가 되므로 상한 없이 전부 본다.
@@ -2031,18 +2027,33 @@
       // IKKI_ATTACK에서 깊이 QUICK_ATTACK_DEPTH 이하인 공격 단어만 따로 모아 둔다(즉시 승리 판정용).
       const QUICK_ATTACK_DEPTH = 4;
       const QUICK_ATTACK_WORDS = Object.create(null);
-      for (const ch in IKKI_ATTACK) {
-        const infos = IKKI_ATTACK[ch] || [];
-        let arr = null;
-        for (let i = 0; i < infos.length; i++) {
-          if (infos[i][0] > QUICK_ATTACK_DEPTH) continue;
-          const words = infos[i][1] || [];
-          for (let j = 0; j < words.length; j++) {
-            if (!arr) arr = [];
-            arr.push(words[j]);
+      // [13차 Worker] 엔진 정적 테이블(DEST_EDGES·QUICK_ATTACK_WORDS) 초기화.
+      //  · 메인 스레드는 스크립트 로드 직후 1회, Worker 는 단어 데이터 수신 직후 1회 호출한다.
+      function aiBuildStaticTables() {
+        for (const ch in BY_FIRST) {
+          const list = BY_FIRST[ch];
+          const byD = Object.create(null);
+          for (let i = 0; i < list.length; i++) {
+            const w = list[i];
+            const d = w[w.length - 1];
+            if (!byD[d]) byD[d] = [];
+            byD[d].push(w);
           }
+          DEST_EDGES[ch] = Object.keys(byD).map((d) => ({ dest: d, words: byD[d] }));
         }
-        if (arr) QUICK_ATTACK_WORDS[ch] = arr;
+        for (const ch in IKKI_ATTACK) {
+          const infos = IKKI_ATTACK[ch] || [];
+          let arr = null;
+          for (let i = 0; i < infos.length; i++) {
+            if (infos[i][0] > QUICK_ATTACK_DEPTH) continue;
+            const words = infos[i][1] || [];
+            for (let j = 0; j < words.length; j++) {
+              if (!arr) arr = [];
+              arr.push(words[j]);
+            }
+          }
+          if (arr) QUICK_ATTACK_WORDS[ch] = arr;
+        }
       }
 
       // ch로 차례가 넘어온 쪽이 그 음절에서 곧바로 이길 수 있는지
@@ -2603,6 +2614,7 @@
         stampGen: 0,
         rPn: 0, rDn: 0,
         quickCache: Object.create(null),
+        progHook: null, // [13차 Worker] 진행 알림 훅(Worker 탐색 중에만 설정 · 메인 스레드에서는 null)
         noProgress: false, maxDepth: 128,
         UNB: 1000000000,
         INF: 50000000
@@ -4151,6 +4163,8 @@
             RS.nodes++;
             if ((RS.nodes & 255) === 0) {
               if ((RS.nodes & 65535) === 0 || !RS.calibrated) rsCalibrate();
+              // [13차 Worker] 연속 탐색 중 진행 알림(약 4k국면마다 확인 · 훅 내부에서 100ms 간격으로 조절)
+              if (RS.progHook && (RS.nodes & 4095) === 0) RS.progHook();
               const now = performance.now();
               if (RS.nodes >= RS.nodeCap || RS.nodes >= RS.sliceCap || now >= RS.deadline || now >= RS.sliceDeadline) {
                 RS.timedOut = true;
@@ -4389,6 +4403,7 @@
           RS.h2 = h2base ^ RGE.zn2[RS.startNode];
           if (RS.timedOut) break;
           rPn[bestI] = RS.rPn; rDn[bestI] = RS.rDn;
+          if (RS.progHook) RS.progHook(); // [13차 Worker] 루트 1회전마다 진행 알림(훅이 시간 간격 조절)
           if (RS.rPn === prevPn && RS.rDn === prevDn) { if (++stallRoot > 24) { RS.noProgress = true; break; } } else stallRoot = 0;
         }
         let rootPn = INF, maxPn = 0, open = 0;
@@ -4794,6 +4809,9 @@
         }
         return routeSearchFinish();
       }
+      /*<<DFPN-ENGINE-END>>*/
+      // [13차 Worker] 메인 스레드: 엔진 정적 테이블 1회 초기화 (Worker 는 자기 초기화 메시지에서 aiBuildStaticTables() 호출)
+      aiBuildStaticTables();
 
       // [6차] 돌림 단어 w 의 상쇄 여부 — RGE.loopPartners 와 같은 정의(초기화는 initRouteEngine)
       //  · 짝이 아직 남아 있으면 상쇄되어 수에서 빠진다(이끼 돌림 쌍 제거) → 고수 봇은 이런 수를 두지 않는다.
@@ -5073,6 +5091,13 @@
         wrap(function () { first = pickAiWord(prevWord, usedSet, { deferDfpn: true }); });
         if (!first || !first.defer) { onDone(first); return; }
         const target = first.target;
+        // [13차] Web Worker 연속 탐색: 조각 절단(38ms/400ms) 없이 한 번에 이어 읽고 TT 를 Worker 안에 영구 유지한다.
+        //  · Worker 미지원·차단(테스트 하네스 포함)·오류·다른 탐색 진행 중일 때만 아래 기존 조각 탐색 fallback 으로 내려간다.
+        if (!(opts && opts.disableWorker) && dfpnStartWorkerSearch(target, prevWord, usedSet, onDone, {
+              budgetMs: baseBudget, maxBudgetMs: maxBudget, minNodes: minNodes, hardCapMs: hardCapMs,
+              nodeCap: (opts && opts.nodeCap) || 0, hardCap: (opts && opts.hardCap) || 0,
+              onProgress: onProgress, wrap: wrap, origOpts: opts || {}
+            })) return;
         let st = null;
         const sOpts = (opts && opts.nodeCap) ? { nodeCap: opts.nodeCap } : null;
         try { st = routeSearchStart(target, usedSet, baseBudget, sOpts); } catch (e) { st = null; }
@@ -5158,6 +5183,388 @@
         setTimeout(step, 0);
       }
 
+      // ======================================================================
+      // [13차] Inline Blob Web Worker — 고수 봇 df-pn 무중단 연속 탐색
+      //  · 이 인라인 스크립트 안의 DFPN-ENGINE-BEGIN / DFPN-ENGINE-END 표식 사이 코드를 그대로 잘라
+      //    Blob Worker 소스로 만든다(별도 JS 파일 없음 · eval 없음 → GitHub Pages·Vercel·피클 미니앱 모두 동일).
+      //  · Worker 는 단어 데이터를 1회 받아 RGE/RS/TT(치환표)를 영구 유지한다 → 턴이 바뀌어도 TT 가 날아가지 않는다.
+      //  · Worker 안에서는 routeSearchSlice(0, 0) 로 조각 절단(38ms/400ms) 없이 연속 탐색하고,
+      //    rsSolve(약 16k국면 주기)와 rsStepRoot(루트 1회전)의 진행 훅이 100ms 간격으로
+      //    { type:'progress', nodes, rootPn, rootDn, elapsedMs, bestWord } 를 postMessage 한다.
+      //  · 메인 스레드는 진행 메시지로 UI만 갱신하므로 타이머·입력·취소가 항상 즉시 반응한다.
+      //  · Worker 미지원·차단·생성/실행 오류 시(QuickJS 테스트 하네스 포함)에만 기존 조각 탐색으로 fallback.
+      // ======================================================================
+      const DFPN_ENGINE_BEGIN = "/*" + "<<DFPN-ENGINE-BEGIN>>" + "*/";
+      const DFPN_ENGINE_END = "/*" + "<<DFPN-ENGINE-END>>" + "*/";
+      const DFPN_WORKER_PREFIX = [
+        "var ALL_LIST = [], DICT_SET = new Set(), IKKI_MUST_ATTACK = {}, IKKI_ATTACK = {}, IKKI_DEFENSE = {};",
+        "var IKKI_ROUTE = {}, IKKI_RARE_ROUTE = {}, IKKI_LOOP = {}, BY_FIRST = Object.create(null), BY_LAST = Object.create(null);",
+        "var GUEL_WORDS_STR = \"\";",
+        "var __dfpnReady = false, __dfpnLastProg = 0, __dfpnExtFlag = false, __dfpnMinFlag = false, __dfpnCurId = 0;"
+      ].join("\n");
+      const DFPN_WORKER_SUFFIX = `
+function rsProgressBestWord() {
+  try {
+    var rc = RS.rootCount, meta = RS.rootMeta, rPn = RS.rootPn, rDn = RS.rootDn, INF = RGE.INF;
+    if (!rc || !meta) return null;
+    for (var i = 0; i < rc; i++) if (rDn[i] === 0) return meta[i].word;
+    var best = -1e9, bw = meta[0] ? meta[0].word : null;
+    for (var j = 0; j < rc; j++) {
+      if (rPn[j] <= 0) continue;
+      var m = meta[j], pn = rPn[j], dn = rDn[j], est;
+      if (pn >= INF && dn >= INF) est = 0.5;
+      else if (pn >= INF) est = 0.5 + 0.5 * (64 / (64 + dn));
+      else if (dn >= INF) est = 0.5 - 0.5 * (64 / (64 + pn));
+      else est = dn / (pn + dn);
+      var fds = (m.fdSafe === undefined || m.fdSafe === null) ? m.safe : m.fdSafe;
+      var surv = Math.min(1, (m.mySafeMin || 0) / 8);
+      var sc = est - 0.18 * fds + 0.04 * surv;
+      if (sc > best) { best = sc; bw = m.word; }
+    }
+    return bw;
+  } catch (e) { return null; }
+}
+function __dfpnProgHook() {
+  var now = performance.now();
+  if (now - __dfpnLastProg < 100) return;
+  __dfpnLastProg = now;
+  self.postMessage({ type: "progress", id: __dfpnCurId, nodes: RS.nodes, rootPn: RS.rootPnVal, rootDn: RS.rootDnVal,
+                     elapsedMs: Math.round(now - RS.t0), bestWord: rsProgressBestWord(),
+                     extended: __dfpnExtFlag, minNodesPhase: __dfpnMinFlag });
+}
+function __dfpnInitData(d) {
+  GUEL_WORDS_STR = d.ws || "";
+  IKKI_MUST_ATTACK = d.ma || {}; IKKI_ATTACK = d.at || {}; IKKI_DEFENSE = d.df || {};
+  IKKI_ROUTE = d.rt || {}; IKKI_RARE_ROUTE = d.rr || {}; IKKI_LOOP = d.lp || {};
+  ALL_LIST = GUEL_WORDS_STR ? GUEL_WORDS_STR.split("|") : [];
+  DICT_SET = new Set(ALL_LIST);
+  BY_FIRST = Object.create(null); BY_LAST = Object.create(null);
+  for (var i = 0; i < ALL_LIST.length; i++) {
+    var w = ALL_LIST[i], f = w[0], l = w[w.length - 1];
+    (BY_FIRST[f] || (BY_FIRST[f] = [])).push(w);
+    (BY_LAST[l] || (BY_LAST[l] = [])).push(w);
+  }
+  aiBuildStaticTables();
+  initRouteEngine();
+  __dfpnReady = true;
+}
+function __dfpnRunSearch(m) {
+  var baseBudget = m.baseBudget > 0 ? m.baseBudget : 2800;
+  var maxBudget = Math.max(baseBudget, m.maxBudget > 0 ? m.maxBudget : baseBudget);
+  var minNodes = Math.max(0, Math.floor(m.minNodes || 0));
+  var hardCapMs = Math.max(0, Math.floor(m.hardCapMs || 0));
+  // [13차] 조각 절단 제거: 한 번의 연속 탐색으로 예산 전체를 읽는다.
+  //  · 최소 국면 하한(minNodes)이 있으면 처음부터 그 하한(또는 절대 상한 hardCapMs)까지 연속 탐색:
+  //    증명되면 즉시 종료 · minNodes 도달 또는 hardCapMs 에서 종료(10차 규칙과 같은 결과, 중간 절단 없음).
+  var floorMode = (minNodes > 0 && hardCapMs > maxBudget + 250);
+  var totalBudget = floorMode ? hardCapMs : maxBudget;
+  var sOpts = (m.nodeCap || m.hardCap) ? { nodeCap: m.nodeCap || 0, hardCap: m.hardCap || 0 } : null;
+  var st = null;
+  try { st = routeSearchStart(m.target, new Set(m.used || []), totalBudget, sOpts); }
+  catch (e) { return { type: "done", id: m.id, status: "error", message: String((e && e.message) || e) }; }
+  if (!st) return { type: "done", id: m.id, status: "no-root" };
+  if (st.done) {
+    var r0 = st.result;
+    if (r0 && r0.reason) r0.reason.tier = "dfpn";
+    return { type: "done", id: m.id, status: "done", result: r0 };
+  }
+  if (floorMode) {
+    var floorCap = Math.min(RS.hardCap, minNodes);
+    RS.capCeiling = floorCap;
+    if (RS.nodeCap > floorCap) RS.nodeCap = floorCap;
+  }
+  __dfpnLastProg = performance.now();
+  __dfpnExtFlag = maxBudget > baseBudget + 250;
+  __dfpnMinFlag = floorMode;
+  __dfpnCurId = m.id;
+  RS.progHook = __dfpnProgHook;
+  var prog = null, guard = 0;
+  try {
+    do { prog = routeSearchSlice(0, 0); } while (!prog.done && ++guard < 8);
+  } finally { RS.progHook = null; }
+  var res = routeSearchFinish();
+  if (res && res.reason) {
+    var el = performance.now() - RS.t0;
+    var pw = RS.rootPnVal === 0, pl = RS.rootDnVal === 0;
+    var early = (pw || pl) && el < baseBudget - 50;
+    res.reason.tier = "dfpn";
+    res.reason.searchBudgetMs = early ? baseBudget : totalBudget;
+    res.reason.extendedSearch = !early && (maxBudget > baseBudget + 250);
+    res.reason.minNodes = minNodes;
+    res.reason.hardCapMs = hardCapMs;
+    res.reason.minNodesPhase = floorMode && !pw && !pl && el >= maxBudget - 50 && RS.nodes < minNodes;
+    res.reason.worker = true;
+    res.reason.continuous = true;
+  }
+  return { type: "done", id: m.id, status: "done", result: res };
+}
+self.onmessage = function (ev) {
+  var m = ev && ev.data || {};
+  if (m.type === "init") {
+    try { __dfpnInitData(m.data || {}); self.postMessage({ type: "ready", id: m.id, ttUsed: RGE.ttUsed }); }
+    catch (e) { self.postMessage({ type: "error", id: m.id, message: String((e && e.message) || e) }); }
+    return;
+  }
+  if (m.type === "search") {
+    if (!__dfpnReady) { self.postMessage({ type: "error", id: m.id, message: "not-ready" }); return; }
+    try { self.postMessage(__dfpnRunSearch(m)); }
+    catch (e) { self.postMessage({ type: "error", id: m.id, message: String((e && e.message) || e) }); }
+    return;
+  }
+  if (m.type === "stats") {
+    self.postMessage({ type: "stats", id: m.id, ready: __dfpnReady, ttUsed: RGE.ttUsed,
+                       nodes: RS.nodes || 0, rootPn: RS.rootPnVal || 0, rootDn: RS.rootDnVal || 0 });
+    return;
+  }
+};
+`;
+      let dfpnWorker = null;
+      let dfpnWorkerUrl = "";
+      let dfpnWorkerReady = false;
+      let dfpnWorkerBusy = false;
+      let dfpnWorkerFailed = false;
+      let dfpnWorkerInitTimer = null;
+      let dfpnWorkerWatchdog = null;
+      let dfpnPending = null;
+      let dfpnReqSeq = 0;
+      let dfpnSearchCount = 0;
+      let dfpnLastStatus = "";
+      let dfpnLastProgressInfo = null;
+      let dfpnWorkerCreated = 0;
+      let dfpnWorkerInited = 0;
+      let dfpnLastError = "";
+
+      function dfpnWorkerSupported() {
+        try {
+          if (typeof Worker === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return false;
+          if (!__MAIN_SCRIPT_TEXT || __MAIN_SCRIPT_TEXT.indexOf(DFPN_ENGINE_BEGIN) < 0 || __MAIN_SCRIPT_TEXT.indexOf(DFPN_ENGINE_END) < 0) return false;
+          return true;
+        } catch (e) { return false; }
+      }
+      function dfpnBuildWorkerSource() {
+        const src = __MAIN_SCRIPT_TEXT || "";
+        const i0 = src.indexOf(DFPN_ENGINE_BEGIN);
+        if (i0 < 0) return "";
+        const bodyStart = i0 + DFPN_ENGINE_BEGIN.length;
+        const i1 = src.indexOf(DFPN_ENGINE_END, bodyStart);
+        if (i1 <= bodyStart) return "";
+        return DFPN_WORKER_PREFIX + "\n" + src.slice(bodyStart, i1) + "\n" + DFPN_WORKER_SUFFIX;
+      }
+      function dfpnWorkerDebugState() {
+        return { supported: dfpnWorkerSupported(), created: dfpnWorkerCreated, inited: dfpnWorkerInited, hasWorker: !!dfpnWorker,
+                 ready: dfpnWorkerReady, busy: dfpnWorkerBusy, failed: dfpnWorkerFailed, searches: dfpnSearchCount,
+                 lastStatus: dfpnLastStatus, lastError: dfpnLastError, lastProgress: dfpnLastProgressInfo, pending: !!dfpnPending };
+      }
+      function dfpnClearWorkerTimers() {
+        if (dfpnWorkerInitTimer) { clearTimeout(dfpnWorkerInitTimer); dfpnWorkerInitTimer = null; }
+        if (dfpnWorkerWatchdog) { clearTimeout(dfpnWorkerWatchdog); dfpnWorkerWatchdog = null; }
+      }
+      function dfpnDisposeWorker() {
+        dfpnClearWorkerTimers();
+        const w = dfpnWorker;
+        const url = dfpnWorkerUrl;
+        dfpnWorker = null; dfpnWorkerUrl = ""; dfpnWorkerReady = false; dfpnWorkerBusy = false;
+        if (w) { try { w.onmessage = null; w.onerror = null; w.terminate(); } catch (e) {} }
+        if (url) { try { URL.revokeObjectURL(url); } catch (_) {} }
+      }
+      function dfpnCreateWorker() {
+        if (dfpnWorker) return dfpnWorker;
+        if (dfpnWorkerFailed || !dfpnWorkerSupported()) return null;
+        let w = null, url = "";
+        try {
+          const src = dfpnBuildWorkerSource();
+          if (!src) return null;
+          const blob = new Blob([src], { type: "text/javascript" });
+          url = URL.createObjectURL(blob);
+          w = new Worker(url);
+        } catch (e) {
+          if (url) { try { URL.revokeObjectURL(url); } catch (_) {} }
+          dfpnWorkerFailed = true;
+          dfpnLastError = "create:" + String((e && e.message) || e);
+          return null;
+        }
+        dfpnWorker = w; dfpnWorkerUrl = url; dfpnWorkerReady = false; dfpnWorkerBusy = false; dfpnWorkerCreated++;
+        w.onmessage = function (ev) { dfpnWorkerOnMessage(w, (ev && ev.data) || {}); };
+        w.onerror = function (ev) { dfpnWorkerOnError(w, ev); };
+        // 단어 데이터 1회 구조화 복사 → Worker 가 RGE/RS/TT 를 영구 유지하며 초기화한다
+        try {
+          w.postMessage({ type: "init", id: 0, data: {
+            ws: (typeof window !== "undefined" && window.GUEL_WORDS_STR) ? window.GUEL_WORDS_STR : "",
+            ma: IKKI_MUST_ATTACK, at: IKKI_ATTACK, df: IKKI_DEFENSE,
+            rt: IKKI_ROUTE, rr: IKKI_RARE_ROUTE, lp: IKKI_LOOP
+          } });
+        } catch (e) {
+          dfpnWorkerFailed = true;
+          dfpnLastError = "init-post:" + String((e && e.message) || e);
+          dfpnDisposeWorker();
+          return null;
+        }
+        dfpnWorkerInitTimer = setTimeout(function () {
+          dfpnWorkerInitTimer = null;
+          if (dfpnWorker === w && !dfpnWorkerReady) dfpnWorkerOnError(w, { message: "init-timeout" });
+        }, 8000);
+        return w;
+      }
+      function dfpnDispatchPending() {
+        const p = dfpnPending;
+        if (!p || p.sent) return;
+        const w = dfpnWorker;
+        if (!w || !dfpnWorkerReady) return;
+        p.sent = true;
+        dfpnWorkerBusy = true;
+        dfpnSearchCount++;
+        dfpnLastStatus = "running";
+        try {
+          w.postMessage({ type: "search", id: p.id, target: p.target, used: p.used, baseBudget: p.budgetMs,
+                          maxBudget: p.maxBudgetMs, minNodes: p.minNodes, hardCapMs: p.hardCapMs,
+                          nodeCap: p.nodeCap || 0, hardCap: p.hardCap || 0 });
+        } catch (e) {
+          dfpnLastError = "search-post:" + String((e && e.message) || e);
+          dfpnWorkerFailed = true;
+          dfpnPending = null;
+          dfpnDisposeWorker();
+          p.runFallback();
+          return;
+        }
+        const maxWait = Math.max(p.maxBudgetMs, p.hardCapMs || 0, p.budgetMs || 0) + 6000;
+        dfpnWorkerWatchdog = setTimeout(function () {
+          dfpnWorkerWatchdog = null;
+          if (dfpnPending !== p) return;
+          dfpnLastError = "watchdog-timeout";
+          dfpnWorkerFailed = true;
+          dfpnPending = null;
+          dfpnDisposeWorker();
+          p.runFallback();
+        }, maxWait);
+      }
+      function dfpnFinishWorkerJob(p, msg) {
+        if (msg.status === "no-root") {
+          // 루트 후보가 없는 국면: 기존 pickAiWordAsync 와 같은 fallback(스킵 df-pn) 을 메인 스레드에서 이어서 계산
+          let cont = null;
+          p.wrap(function () { cont = pickAiWord(p.prevWord, p.usedSet, { skipDfpn: true }); });
+          p.onDone(cont);
+          return;
+        }
+        const r = msg.result || null;
+        if (r && r.reason) r.reason.tier = "dfpn";
+        p.onDone(r);
+      }
+      function dfpnWorkerOnMessage(w, msg) {
+        if (w !== dfpnWorker) return;
+        if (msg.type === "ready") {
+          dfpnWorkerReady = true; dfpnWorkerInited++;
+          if (dfpnWorkerInitTimer) { clearTimeout(dfpnWorkerInitTimer); dfpnWorkerInitTimer = null; }
+          dfpnDispatchPending();
+          return;
+        }
+        if (msg.type === "progress") {
+          const p = dfpnPending;
+          if (!p || !p.sent || p.id !== msg.id) return;
+          dfpnLastProgressInfo = { nodes: msg.nodes, rootPn: msg.rootPn, rootDn: msg.rootDn, elapsedMs: msg.elapsedMs, bestWord: msg.bestWord };
+          if (p.onProgress) {
+            try {
+              p.onProgress({ nodes: msg.nodes, elapsedMs: msg.elapsedMs, done: false, extended: !!msg.extended,
+                             minNodesPhase: !!msg.minNodesPhase, rootPn: msg.rootPn, rootDn: msg.rootDn, bestWord: msg.bestWord });
+            } catch (_) {}
+          }
+          return;
+        }
+        if (msg.type === "error") {
+          dfpnLastError = "worker-error:" + String(msg.message || "");
+          const p = dfpnPending;
+          dfpnPending = null;
+          dfpnWorkerFailed = true;
+          dfpnDisposeWorker();
+          if (p) p.runFallback();
+          return;
+        }
+        if (msg.type === "done") {
+          if (dfpnWorkerWatchdog) { clearTimeout(dfpnWorkerWatchdog); dfpnWorkerWatchdog = null; }
+          dfpnWorkerBusy = false;
+          const p = dfpnPending;
+          if (!p || !p.sent || p.id !== msg.id) return; // 취소·만료된 요청의 늦은 응답은 무시
+          dfpnPending = null;
+          if (msg.status === "error") {
+            dfpnLastError = "search-error:" + String(msg.message || "");
+            dfpnWorkerFailed = true;
+            dfpnDisposeWorker();
+            p.runFallback();
+            return;
+          }
+          dfpnLastStatus = msg.status || "done";
+          dfpnFinishWorkerJob(p, msg);
+          return;
+        }
+      }
+      function dfpnWorkerOnError(w, ev) {
+        if (w !== dfpnWorker) return;
+        dfpnLastError = "onerror:" + String((ev && (ev.message || ev.type)) || "");
+        const p = dfpnPending;
+        dfpnPending = null;
+        dfpnWorkerFailed = true;
+        dfpnDisposeWorker();
+        if (p) p.runFallback();
+      }
+      // Worker 탐색 시작. 반환 true = Worker 가 이 요청을 맡았다(결과는 onDone 으로).
+      // 반환 false = Worker 미지원·차단·실패·다른 탐색 진행 중 → 호출부(pickAiWordAsync)가 기존 조각 탐색으로 내려간다.
+      function dfpnStartWorkerSearch(target, prevWord, usedSet, onDone, o) {
+        o = o || {};
+        if (dfpnWorkerFailed || !dfpnWorkerSupported()) return false;
+        if (dfpnPending || dfpnWorkerBusy) return false;
+        if (!dfpnWorker) { if (!dfpnCreateWorker()) return false; }
+        dfpnReqSeq++;
+        const job = {
+          id: dfpnReqSeq, target: target, prevWord: prevWord, usedSet: usedSet, onDone: onDone,
+          onProgress: o.onProgress || null, wrap: o.wrap || function (fn) { return fn(); },
+          budgetMs: o.budgetMs || AI_ROUTE_BUDGET_MS,
+          maxBudgetMs: Math.max(o.budgetMs || AI_ROUTE_BUDGET_MS, o.maxBudgetMs || o.budgetMs || AI_ROUTE_BUDGET_MS),
+          minNodes: o.minNodes || 0, hardCapMs: o.hardCapMs || 0, nodeCap: o.nodeCap || 0, hardCap: o.hardCap || 0,
+          used: Array.from(usedSet || []), sent: false, runFallback: null
+        };
+        job.runFallback = function () {
+          if (dfpnPending === job) dfpnPending = null;
+          const fbOpts = Object.assign({}, o.origOpts || {}, { disableWorker: true });
+          try { pickAiWordAsync(prevWord, usedSet, onDone, fbOpts); }
+          catch (e) { dfpnLastError = "fallback:" + String((e && e.message) || e); onDone(null); }
+        };
+        dfpnPending = job;
+        if (dfpnWorkerReady) dfpnDispatchPending();
+        else dfpnWorkerBusy = true; // 초기화(데이터 전달) 대기 중에도 다른 요청은 fallback으로 보낸다
+        return true;
+      }
+      // 취소(새 게임·한 수 무르기·기권·나가기·세션 리셋): 대기 중 요청을 버리고, Worker 가 바쁘면 terminate 후 다음 탐색 때 재기동.
+      //  · 정상 턴 사이에는 호출되지 않으므로 영구 TT 는 턴 사이에 그대로 유지된다(취소 시에만 새 Worker = 빈 TT).
+      function dfpnAbortSearch() {
+        const p = dfpnPending;
+        dfpnPending = null;
+        dfpnReqSeq++;
+        if (dfpnWorker && (dfpnWorkerBusy || dfpnWorkerInitTimer || p)) dfpnDisposeWorker();
+        dfpnClearWorkerTimers();
+      }
+      function dfpnRequestStats(cb) {
+        const w = dfpnWorker;
+        if (!w || !dfpnWorkerReady || dfpnWorkerBusy || dfpnPending) { if (cb) cb({ ok: false, state: dfpnWorkerDebugState() }); return; }
+        const id = ++dfpnReqSeq;
+        const prevHandler = w.onmessage;
+        let done = false;
+        const timer = setTimeout(function () {
+          if (done) return;
+          done = true; w.onmessage = prevHandler;
+          if (cb) cb({ ok: false, timeout: true, state: dfpnWorkerDebugState() });
+        }, 1500);
+        w.onmessage = function (ev) {
+          const m = (ev && ev.data) || {};
+          if (m.type === "stats" && m.id === id) {
+            done = true; clearTimeout(timer); w.onmessage = prevHandler;
+            if (cb) cb({ ok: true, stats: m, state: dfpnWorkerDebugState() });
+            return;
+          }
+          prevHandler(ev);
+        };
+        try { w.postMessage({ type: "stats", id: id }); }
+        catch (e) { done = true; clearTimeout(timer); w.onmessage = prevHandler; if (cb) cb({ ok: false, state: dfpnWorkerDebugState() }); }
+      }
+
       function stopTimer() {
         if (timerHandle) {
           clearInterval(timerHandle);
@@ -5232,6 +5639,7 @@
 
       function endAiGame(winner, msg) {
         aiGameSeq++;
+        dfpnAbortSearch(); // [13차] Worker 탐색 중이면 중단(늦은 응답은 requestId 로 무시)
         aiTurn = "over";
         aiRunning = false;
         stopTimer();
@@ -5304,6 +5712,7 @@
       function resetAiGame() {
         stopTimer();
         aiGameSeq++;
+        dfpnAbortSearch(); // [13차] Worker 탐색 중이면 중단
         const seq = aiGameSeq;
         aiChain = [];
         aiTurn = aiStartTurn === "ai" ? "ai" : "me";
@@ -5329,6 +5738,7 @@
       function exitAiGame() {
         stopTimer();
         aiGameSeq++;
+        dfpnAbortSearch(); // [13차] Worker 탐색 중이면 중단
         aiChain = [];
         aiTurn = "me";
         aiRunning = false;
@@ -6335,6 +6745,7 @@
 
       function resetCoachSession() {
         coachSeq++;
+        dfpnAbortSearch(); // [13차] Worker 탐색 중이면 중단
         const seq = coachSeq;
         coachChain = [];
         coachTurn = coachStartTurn === "ai" ? "ai" : "me";
@@ -6461,6 +6872,7 @@
         }
         if (coachChain.length === 0) return;
         coachSeq++; // 대기 중인 AI 응수 취소
+        dfpnAbortSearch(); // [13차] Worker 탐색 중이면 중단
         if (coachChain[coachChain.length - 1].who === "ai") {
           coachChain.pop();
           if (coachChain.length > 0 && coachChain[coachChain.length - 1].who === "me") coachChain.pop();
@@ -8168,6 +8580,7 @@
         },
         loadChain: function (words) {
           coachSeq++;
+          dfpnAbortSearch(); // [13차] Worker 탐색 중이면 중단
           const list = words || [];
           coachChain = list.map(function (w, i) {
             const isMe = i % 2 === 0;
@@ -8255,6 +8668,18 @@
             const r = pickAiWord(prevWord, new Set(usedArr || []));
             return r ? { word: r.word, note: r.note || "", reason: r.reason || null } : null;
           } finally { aiRule = savedRule; aiDiff = savedDiff; }
+        }
+      };
+
+      // 검증/디버그용 (화면 동작에는 영향 없음): [13차] Web Worker 연속 탐색 상태
+      window.__dfpnWorkerDebug = {
+        state: function () { return dfpnWorkerDebugState(); },
+        source: function () { return dfpnBuildWorkerSource(); },
+        abort: function () { dfpnAbortSearch(); return true; },
+        stats: function () {
+          return new Promise(function (resolve) {
+            try { dfpnRequestStats(function (r) { resolve(r); }); } catch (e) { resolve({ ok: false, error: String(e) }); }
+          });
         }
       };
 
