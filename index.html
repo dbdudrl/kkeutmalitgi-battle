@@ -4884,13 +4884,18 @@
       const AI_ROUTE_BUDGET_MS = 2800;
       const AI_ROUTE_BUDGET_COACH_MS = 3000;
       const AI_ROUTE_BUDGET_EXT_MAX_MS = 7000;
-      // [10차] 고수 봇 깊은 수읽기 하한: 7초 연장이 끝나도 미증명이고 읽은 국면이 이보다 적으면
-      //  국면 수 1,500,000에 도달하거나 절대 시간 상한 15초에 닿을 때까지 계속 탐색한다(증명되면 즉시 종료).
-      //  · 빠른 기기(7초에 1.5M국면 이상)는 기존처럼 7초에 종료 → 속도 저하 0.
-      //  · 초보·중급 봇은 이 옵션을 넘기지 않으므로 기존 타이머·예산 그대로.
-      //  · AI 수련(🎓 coach) 탭의 고수 봇도 AI 대전과 같은 옵션(1,500,000국면·15초)을 넘긴다(2027-01-01 통일).
-      const AI_ROUTE_HARD_MIN_NODES = 1500000;
-      const AI_ROUTE_HARD_CAP_MS = 15000;
+      // [16차 V16] 고수 봇 깊은 수읽기: 기본 2.8초 → 미증명 시 연장(최대 4.5초) → 최소 국면 700,000 하한,
+      //  절대 시간 상한 5.0초(실제 벽시계 5,000ms 초과 방지). 국면 700,000에 먼저 닿으면 즉시 종료,
+      //  5초가 먼저 오면 즉시 정지한다(승패가 증명되면 언제든 즉시 종료). 15차의 1,500,000국면·15초에서 하향.
+      //  · 빠른 기기: 700,000국면에서 종료(약 3.5~4초) · 느린 기기: 5.0초 상한에서 종료.
+      //  · 초보·중급 봇은 이 옵션을 넘기지 않으므로 기존 타이머·예산 그대로(AI_ROUTE_BUDGET_EXT_MAX_MS = 7000 불변).
+      //  · AI 수련(🎓 coach) 탭의 고수 봇도 AI 대전과 같은 옵션(700,000국면·5초)을 넘긴다(2027-01-01 통일).
+      const AI_ROUTE_HARD_MIN_NODES = 700000;
+      const AI_ROUTE_HARD_CAP_MS = 5000;
+      // [16차 V16] 고수 봇 깊은 수읽기 연장 상한(ms) = 4.5초. 절대 상한 5.0초보다 250ms 이상 짧아야
+      //  Worker floorMode(hardCapMs > maxBudget + 250) · fallback minNodesPhase(hardCapMs > budget + 250)가 켜져
+      //  700,000국면 하한이 적용된다. 초보·중급 봇의 연장 상한(AI_ROUTE_BUDGET_EXT_MAX_MS=7000)은 그대로.
+      const AI_ROUTE_HARD_EXT_MAX_MS = 4500;
       const AI_TURN_SAFETY_MS = 900;
       // [9차] 고수 봇 차례에만 AI 시계 일시정지: 생각(탐색) 시간을 AI 잔량에서 차감하지 않는다.
       function aiClockPausedForThinking() {
@@ -5992,10 +5997,10 @@ self.onmessage = function (ev) {
                 aiPromptSub.textContent = `${aiBotName()}: 깊은 수읽기 중… ${p.nodes.toLocaleString()}국면`;
               }
             : null;
-          // [10차] 고수 봇(구엜룰·노룰)만 7초 연장 뒤에도 미증명이고 1,500,000국면 미만이면
-          //  국면 수 1,500,000 또는 절대 15초 상한까지 계속 읽는다. 초보·중급 봇은 넘기지 않는다(기존 그대로).
+          // [16차 V16] 고수 봇(구엜룰·노룰)만 연장 4.5초·최소 700,000국면·절대 5초 상한까지 깊이 읽는다.
+          //  초보·중급 봇은 maxBudgetMs=aiTurnMaxSearchMs() 그대로(기존 규칙 불변).
           const hardDeep = aiDiff === "hard" && (aiRule === "guel" || aiRule === "norule");
-          pickAiWordAsync(word, used, (result) => { finishAiTurnAfterSearch(word, seq, result); }, { onProgress: onProgress, maxBudgetMs: aiTurnMaxSearchMs(), minNodes: hardDeep ? AI_ROUTE_HARD_MIN_NODES : 0, hardCapMs: hardDeep ? AI_ROUTE_HARD_CAP_MS : 0 });
+          pickAiWordAsync(word, used, (result) => { finishAiTurnAfterSearch(word, seq, result); }, { onProgress: onProgress, maxBudgetMs: hardDeep ? AI_ROUTE_HARD_EXT_MAX_MS : aiTurnMaxSearchMs(), minNodes: hardDeep ? AI_ROUTE_HARD_MIN_NODES : 0, hardCapMs: hardDeep ? AI_ROUTE_HARD_CAP_MS : 0 });
         }, 420);
       });
 
@@ -6853,13 +6858,12 @@ self.onmessage = function (ev) {
               coachPromptSub.textContent = `${coachBotName()}: 깊은 수읽기 중… ${p.nodes.toLocaleString()}국면`;
             }
           : null;
-        // [2027-01-01] AI 대전 고수 봇과 같은 깊은 수읽기 기준: 고수 봇(구엜룰·노룰)만 7초 연장 뒤에도
-        //  미증명이고 1,500,000국면 미만이면 국면 수 1,500,000 또는 절대 15초 상한까지 이어서 읽는다.
-        //  (초보·중급 봇과 다른 룰은 minNodes 0 · hardCapMs 0 → 기존 예산 그대로)
+        // [16차 V16] AI 대전 고수 봇과 같은 깊은 수읽기 기준: 고수 봇(구엜룰·노룰)만 연장 4.5초·최소 700,000국면·절대 5초 상한까지 이어서 읽는다.
+        //  (초보·중급 봇과 다른 룰은 minNodes 0 · hardCapMs 0 · maxBudgetMs=7000 → 기존 예산 그대로)
         const hardDeep = coachDiff === "hard" && (coachRule === "guel" || coachRule === "norule");
         pickAiWordAsync(userWord, used, function (result) {
           coachFinishReply(userWord, seq, used, result);
-        }, { budgetMs: AI_ROUTE_BUDGET_COACH_MS, maxBudgetMs: AI_ROUTE_BUDGET_EXT_MAX_MS, wrap: wrap, onProgress: onProgress, minNodes: hardDeep ? AI_ROUTE_HARD_MIN_NODES : 0, hardCapMs: hardDeep ? AI_ROUTE_HARD_CAP_MS : 0 });
+        }, { budgetMs: AI_ROUTE_BUDGET_COACH_MS, maxBudgetMs: hardDeep ? AI_ROUTE_HARD_EXT_MAX_MS : AI_ROUTE_BUDGET_EXT_MAX_MS, wrap: wrap, onProgress: onProgress, minNodes: hardDeep ? AI_ROUTE_HARD_MIN_NODES : 0, hardCapMs: hardDeep ? AI_ROUTE_HARD_CAP_MS : 0 });
       }
 
       function coachFinishReply(userWord, seq, used, result) {
