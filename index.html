@@ -2653,7 +2653,7 @@
         pSrc: null, pDst: null, inc: null, actRoute: null,
         ru1: 0, ru2: 0, hl1: 0, hl2: 0, ruSt: [],
         nodeAlive: null, t9flag: null, t9pending: [], t9gen: null, g9: 0,
-        t9decided: 0, t9flip: 0, ruMismatch: 0, flips: 0, crossMerge: 0, rkHit: 0, childSeed: true
+        t9decided: 0, t9flip: 0, ruMismatch: 0, flips: 0, crossMerge: 0, rkHit: 0, childSeed: false  // [15차] 쌍마다 도달성 BFS 열쇠(childSeed) 선계산 끔
       };
 
       function v12RandFactory() {
@@ -4027,14 +4027,22 @@
         {
           const arr = RGE.destPairs ? RGE.destPairs[dest] : null;
           if (arr) {
-            const seenFc = RS._fcSeen || (RS._fcSeen = Object.create(null));
-            const gen = (RS._fcGen = (RS._fcGen || 0) + 1);
+            // [15차] 첫 음절 중복 제거: 문자열 키 사전/세대 → 첫 음절 정수 id Int32Array 마킹 (의미 동치)
+            if (!RS._fcIds) {
+              const pf = RGE.pairFirst, mm = Object.create(null), arrId = new Int32Array(pf.length);
+              let nxt = 0;
+              for (let i = 0; i < pf.length; i++) { const c = pf[i]; let id = mm[c]; if (id === undefined) { id = nxt++; mm[c] = id; } arrId[i] = id; }
+              RS._fcIds = arrId; RS._fcMark = new Int32Array(nxt + 4); RS._fcGen = 0;
+            }
+            const markFc = RS._fcMark, idsFc = RS._fcIds;
+            let gen = ++RS._fcGen;
+            if (gen > 0x3fffffff) { markFc.fill(0); gen = RS._fcGen = 1; }
             for (let i = 0; i < arr.length; i++) {
               const q = arr[i];
               if (cntAfter(q) <= 0) continue;
-              const fc = RGE.pairFirst[q];
-              if (seenFc[fc] === gen) continue;
-              seenFc[fc] = gen; P++;
+              const fc = idsFc[q];
+              if (markFc[fc] === gen) continue;
+              markFc[fc] = gen; P++;
             }
           } else P = RGE.nodePredFirst[dest];
         }
@@ -4133,12 +4141,25 @@
           nc++;
         }
         // 무브 오더링 (점수 오름차순 · 동점이면 첫 음절 이름순 → 끝 음절 이름순)
-        const wStrO = RGE.wordStr, nStrO = RGE.nodes;
+        // [15차] 삽입정렬 비교: charAt(0) 문자열 비교 → 첫 글자 charCode 사전계산 Int32Array 비교 (의미 동치)
+        if (!RGE._wFirstCode) {
+          const ws0 = RGE.wordStr, a = new Int32Array(ws0.length);
+          for (let i = 0; i < ws0.length; i++) a[i] = ws0[i].charCodeAt(0);
+          RGE._wFirstCode = a;
+          const ns0 = RGE.nodes, b = new Int32Array(ns0.length);
+          for (let i = 0; i < ns0.length; i++) b[i] = ns0[i].charCodeAt(0);
+          RGE._nFirstCode = b;
+        }
+        const wFC = RGE._wFirstCode, nFC = RGE._nFirstCode;
         for (let i = 1; i < nc; i++) {
           const tw = cWid[i], td3 = cDest[i], tpn = cPn[i], tdn = cDn[i], ts = cScore[i], trk = cRK[i];
-          const tfc = wStrO[tw].charAt(0), tds = nStrO[td3];
+          const tfc = wFC[tw], tds = nFC[td3];
           let j = i - 1;
-          while (j >= 0 && (cScore[j] > ts || (cScore[j] === ts && (wStrO[cWid[j]].charAt(0) > tfc || (wStrO[cWid[j]].charAt(0) === tfc && nStrO[cDest[j]] > tds))))) {
+          for (;;) {
+            if (j < 0) break;
+            const sj = cScore[j];
+            if (sj < ts) break;
+            if (sj === ts) { const wj = cWid[j]; const fj = wFC[wj]; if (fj < tfc) break; if (fj === tfc && nFC[cDest[j]] <= tds) break; }
             cWid[j + 1] = cWid[j]; cDest[j + 1] = cDest[j]; cPn[j + 1] = cPn[j]; cDn[j + 1] = cDn[j]; cScore[j + 1] = cScore[j]; cRK[j + 1] = cRK[j];
             j--;
           }
@@ -5101,6 +5122,8 @@
             })) return;
         let st = null;
         const sOpts = (opts && opts.nodeCap) ? { nodeCap: opts.nodeCap } : null;
+        // [15차] fallback 경로도 턴 시작 시 TT 초기화 (Worker 경로와 동일한 fresh 기준)
+        if (RGE.ttHi) { RGE.ttHi.fill(-1); RGE.ttUsed = 0; RGE.ttWork.fill(0); }
         try { st = routeSearchStart(target, usedSet, baseBudget, sOpts); } catch (e) { st = null; }
         if (!st) {
           let cont = null;
@@ -5249,6 +5272,8 @@ function __dfpnInitData(d) {
   __dfpnReady = true;
 }
 function __dfpnRunSearch(m) {
+  // [15차] 턴 시작 시 TT 초기화 — 이전 턴의 미증명 추정값이 남아 예산 배분을 왜곡(누적 TT 포화)하는 것을 막는다.
+  if (RGE.ttHi) { RGE.ttHi.fill(-1); RGE.ttUsed = 0; RGE.ttWork.fill(0); }
   var baseBudget = m.baseBudget > 0 ? m.baseBudget : 2800;
   var maxBudget = Math.max(baseBudget, m.maxBudget > 0 ? m.maxBudget : baseBudget);
   var minNodes = Math.max(0, Math.floor(m.minNodes || 0));
