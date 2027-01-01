@@ -2589,7 +2589,7 @@
       const RS = {
         used: null, usedSet: null, deg: null, winMoves: null, badMoves: null,
         startNode: 0, h1: 0, h2: 0,
-        nodes: 0, nodeCap: 0, sliceCap: 0, hardCap: 0,
+        nodes: 0, nodeCap: 0, sliceCap: 0, hardCap: 0, capCeiling: 0,
         t0: 0, budgetMs: 0, deadline: 0, sliceDeadline: 0,
         calibrated: false, timedOut: false,
         rootEdges: 0,
@@ -2798,7 +2798,11 @@
         RS.calibrated = true;
         if (RS.nodes < 500) return;
         const est = Math.floor((RS.nodes / el) * RS.budgetMs * 1.3) + 5000;
-        if (est > RS.nodeCap) RS.nodeCap = est > RS.hardCap ? RS.hardCap : est;
+        if (est > RS.nodeCap) {
+          // [10차] 최소 국면 하한 단계에서는 국면 상한을 minNodes(RS.capCeiling) 위로 올리지 않는다.
+          const ceilCap = (RS.capCeiling > 0 && RS.capCeiling < RS.hardCap) ? RS.capCeiling : RS.hardCap;
+          RS.nodeCap = est > ceilCap ? ceilCap : est;
+        }
       }
 
       function rsTimeoutStop() {
@@ -3897,7 +3901,7 @@
             else if (key < secondKey) secondKey = key;
           }
           if (bestI < 0) { RS.noProgress = true; break; }
-          const lim = secondKey >= INF ? UNB : Math.min(UNB, Math.floor(secondKey * 1.25) + 1);
+          const lim = secondKey >= INF ? Math.min(UNB, Math.floor(bestKey * 1.25) + 1) : Math.min(UNB, Math.floor(secondKey * 1.25) + 1);
           const bound = lim > bestKey ? lim : (bestKey + 1 < UNB ? bestKey + 1 : UNB);
           let thPn, thDn;
           if (rDn[bestI] <= rPn[bestI]) { thDn = bound; thPn = UNB; }
@@ -4141,6 +4145,7 @@
         RS.sliceCap = RGE.INF; RS.sliceDeadline = RS.t0 + 1e12;
         const fixedCap = Math.max(40000, Math.round(bms * RGE.FALLBACK_NODES_PER_MS));
         RS.nodeCap = (opts && opts.nodeCap) || Math.min(RS.hardCap, fixedCap);
+        RS.capCeiling = 0;
         // 루트 자식 초기화 (TT 값을 바로 반영)
         const n = setup.rootScored.length;
         RS.rootEdges = setup.rootEdges.length;
@@ -4369,6 +4374,12 @@
       const AI_ROUTE_BUDGET_MS = 2800;
       const AI_ROUTE_BUDGET_COACH_MS = 3000;
       const AI_ROUTE_BUDGET_EXT_MAX_MS = 7000;
+      // [10차] 고수 봇 깊은 수읽기 하한: 7초 연장이 끝나도 미증명이고 읽은 국면이 이보다 적으면
+      //  국면 수 1,500,000에 도달하거나 절대 시간 상한 15초에 닿을 때까지 계속 탐색한다(증명되면 즉시 종료).
+      //  · 빠른 기기(7초에 1.5M국면 이상)는 기존처럼 7초에 종료 → 속도 저하 0.
+      //  · 초보·중급 봇·수련 탭은 이 옵션을 넘기지 않으므로 기존 타이머·예산 그대로.
+      const AI_ROUTE_HARD_MIN_NODES = 1500000;
+      const AI_ROUTE_HARD_CAP_MS = 15000;
       const AI_TURN_SAFETY_MS = 900;
       // [9차] 고수 봇 차례에만 AI 시계 일시정지: 생각(탐색) 시간을 AI 잔량에서 차감하지 않는다.
       function aiClockPausedForThinking() {
@@ -4582,6 +4593,9 @@
         const baseBudget = (opts && opts.budgetMs) || AI_ROUTE_BUDGET_MS;
         let budget = baseBudget;
         const maxBudget = Math.max(baseBudget, (opts && opts.maxBudgetMs) || baseBudget);
+        // [10차] 고수 봇 최소 국면 하한 옵션(없으면 0 → 이 단계를 쓰지 않는다).
+        const minNodes = Math.max(0, Math.floor((opts && opts.minNodes) || 0));
+        const hardCapMs = Math.max(0, Math.floor((opts && opts.hardCapMs) || 0));
         const onProgress = opts && opts.onProgress;
         const wrap = (opts && opts.wrap) || function (fn) { return fn(); };
         let first = null;
@@ -4603,16 +4617,21 @@
           onDone(r);
           return;
         }
-        const deadlineAt = performance.now() + maxBudget + 900;
-        const maxTicks = Math.ceil(maxBudget / 25) + 80;
+        let deadlineAt = performance.now() + maxBudget + 900;
+        let maxTicks = Math.ceil(maxBudget / 25) + 80;
         let ticks = 0;
         let extended = false;
+        let minNodesPhase = false;
         function finishNow() {
           const res = routeSearchFinish();
           if (res && res.reason) {
             res.reason.tier = "dfpn";
             res.reason.searchBudgetMs = budget;
             res.reason.extendedSearch = extended;
+            // [10차] 깊은 수읽기 하한 메타(옵션이 없으면 minNodes 0 · hardCapMs 0 · false)
+            res.reason.minNodes = minNodes;
+            res.reason.hardCapMs = hardCapMs;
+            res.reason.minNodesPhase = minNodesPhase;
           }
           onDone(res);
         }
@@ -4620,7 +4639,7 @@
           ticks++;
           const prog = routeSearchSlice(extended ? 400 : 38, 0);
           if (onProgress) {
-            try { onProgress({ nodes: prog.nodes, elapsedMs: prog.elapsedMs, done: prog.done, extended: extended }); } catch (_) {}
+            try { onProgress({ nodes: prog.nodes, elapsedMs: prog.elapsedMs, done: prog.done, extended: extended, minNodesPhase: minNodesPhase }); } catch (_) {}
           }
           const hardStop = ticks > maxTicks || performance.now() > deadlineAt;
           if (!prog.done) {
@@ -4639,6 +4658,27 @@
             RS.deadline = RS.t0 + maxBudget;
             const estCap = Math.round(maxBudget * RGE.FALLBACK_NODES_PER_MS);
             if (estCap > RS.nodeCap && estCap <= RS.hardCap) RS.nodeCap = estCap;
+            setTimeout(step, 0);
+            return;
+          }
+          // [10차] 고수 봇 최소 국면 하한: 7초 연장까지 끝났는데 아직 미증명이고 읽은 국면이 minNodes 미만이면
+          //  국면 수 minNodes 에 도달하거나 절대 시간 상한 hardCapMs 에 닿을 때까지 같은 탐색을 이어 간다.
+          //  (증명·무진전으로 끝나면 즉시 종료 · 빠른 기기는 이미 minNodes 이상이라 이 단계에 오지 않는다)
+          if (extended && !minNodesPhase && !hardStop && prog.elapsedMs >= budget - 2
+              && !prog.provenWin && !prog.provenLoss && !RS.noProgress
+              && minNodes > 0 && RS.nodes < minNodes && hardCapMs > budget + 250
+              && performance.now() < RS.t0 + hardCapMs) {
+            minNodesPhase = true;
+            const prevBudget = budget;
+            budget = hardCapMs;
+            RS.budgetMs = hardCapMs;
+            RS.deadline = RS.t0 + hardCapMs;
+            // 국면 상한을 minNodes 에서 멈추게 고정(보정이 그 위로 올리지 못하게 capCeiling) — 절대 시간 상한은 그대로.
+            const floorCap = Math.min(RS.hardCap, minNodes);
+            RS.capCeiling = floorCap;
+            RS.nodeCap = floorCap;
+            deadlineAt = RS.t0 + hardCapMs + 900;
+            maxTicks += Math.ceil((hardCapMs - prevBudget) / 25) + 60;
             setTimeout(step, 0);
             return;
           }
@@ -5046,7 +5086,10 @@
                 aiPromptSub.textContent = `${aiBotName()}: 깊은 수읽기 중… ${p.nodes.toLocaleString()}국면`;
               }
             : null;
-          pickAiWordAsync(word, used, (result) => { finishAiTurnAfterSearch(word, seq, result); }, { onProgress: onProgress, maxBudgetMs: aiTurnMaxSearchMs() });
+          // [10차] 고수 봇(구엜룰·노룰)만 7초 연장 뒤에도 미증명이고 1,500,000국면 미만이면
+          //  국면 수 1,500,000 또는 절대 15초 상한까지 계속 읽는다. 초보·중급 봇은 넘기지 않는다(기존 그대로).
+          const hardDeep = aiDiff === "hard" && (aiRule === "guel" || aiRule === "norule");
+          pickAiWordAsync(word, used, (result) => { finishAiTurnAfterSearch(word, seq, result); }, { onProgress: onProgress, maxBudgetMs: aiTurnMaxSearchMs(), minNodes: hardDeep ? AI_ROUTE_HARD_MIN_NODES : 0, hardCapMs: hardDeep ? AI_ROUTE_HARD_CAP_MS : 0 });
         }, 420);
       });
 
@@ -7718,11 +7761,16 @@
             out.ttUsed = (typeof RGE !== "undefined" && RGE.ttUsed) || 0;
             out.searchBudgetMs = (r && r.reason && r.reason.searchBudgetMs) || 0;
             out.extendedSearch = !!(r && r.reason && r.reason.extendedSearch);
+            out.minNodes = (r && r.reason && r.reason.minNodes) || 0;
+            out.hardCapMs = (r && r.reason && r.reason.hardCapMs) || 0;
+            out.minNodesPhase = !!(r && r.reason && r.reason.minNodesPhase);
             out.elapsedMs = (typeof RS !== "undefined" && RS.t0) ? Math.round(performance.now() - RS.t0) : 0;
           }, {
             budgetMs: (extraOpts && extraOpts.budgetMs) || AI_ROUTE_BUDGET_COACH_MS,
             maxBudgetMs: (extraOpts && extraOpts.maxBudgetMs != null) ? extraOpts.maxBudgetMs : AI_ROUTE_BUDGET_EXT_MAX_MS,
             nodeCap: nodeCap || null,
+            minNodes: (extraOpts && extraOpts.minNodes) || 0,
+            hardCapMs: (extraOpts && extraOpts.hardCapMs) || 0,
             wrap: wrap,
             onProgress: function (p) { out.tick++; out.progress.push(p.nodes); }
           });
