@@ -2599,7 +2599,7 @@
         rootWeak: false, rootPassIdx: -1,
         rootWid: null, rootDest: null, rootPn: null, rootDn: null,
         rootMeta: null, rootCount: 0, rootPnVal: 1, rootDnVal: 1,
-        cWid: [], cDest: [], cPn: [], cDn: [], cScore: [], cStamp: [],
+        cWid: [], cDest: [], cPn: [], cDn: [], cScore: [], cStamp: [], cRK: [],
         stampGen: 0,
         rPn: 0, rDn: 0,
         quickCache: Object.create(null),
@@ -2616,11 +2616,432 @@
           RS.cDn.push(new Int32Array(96));
           RS.cScore.push(new Int32Array(96));
           RS.cStamp.push(new Int32Array(RGE.nodeCount));
+          RS.cRK.push(new Float64Array(96));
         }
       }
 
       function rsKey() {
         return ((((RS.h1 >>> 7) & 0x1FFFFFF)) * 134217728) + ((RS.h2 >>> 5) & 0x7FFFFFF);
+      }
+
+      // ======================================================================
+      // [12차] 축소 그래프 이중 열쇠 + 정리 9(루프 홀짝) 동적 판별
+      //  · 판별(JD) 뒤의 '도달 가능·미정' 상태(남은 미정 노드, 미정↔미정 RGE 쌍의 남은 단어 수,
+      //    현재 받은 음절, 돌림 상태)를 2×32비트 합 해시(V12.ru1/ru2)로 유지한다.
+      //  · 키 = pack(ru1 ^ hl1 ^ zn1[node], ru2 ^ hl2 ^ zn2[node]) — 52비트(기존 rsKey 와 같은 폭).
+      //  · 이 해시가 같으면 두 국면의 남은 게임(수 집합·판별 전이·홀짝)이 같으므로 TT 값을 공유해도 안전.
+      //  · 증분 유지: 단어 사용/되돌림(jdOnUse/jdOnUndo), 노드 확정(1→0/2) 시 그 노드에 닿는 쌍만 빼고,
+      //    undo 는 사용 직전 (ru1,ru2) 스냅샷 스택으로 되돌린다.
+      // ======================================================================
+      const V12 = {
+        ready: false, dk: true, t9: false, on: false, reach: true,
+        pr1: null, pr2: null, na1: null, na2: null, zl1: null, zl2: null,
+        pSrc: null, pDst: null, inc: null, actRoute: null,
+        ru1: 0, ru2: 0, hl1: 0, hl2: 0, ruSt: [],
+        nodeAlive: null, t9flag: null, t9pending: [], t9gen: null, g9: 0,
+        t9decided: 0, t9flip: 0, ruMismatch: 0, flips: 0, crossMerge: 0, rkHit: 0, childSeed: true
+      };
+
+      function v12RandFactory() {
+        let sd = 0x13579bdf ^ 0x2468ace;
+        return function () { sd ^= sd << 13; sd ^= sd >>> 17; sd ^= sd << 5; return sd | 0; };
+      }
+      function v12InitTables() {
+        if (V12.ready) return;
+        const FJ = RGE.FJ;
+        const P = RGE.pairCount, NC = RGE.nodeCount, NA = FJ.NA;
+        V12.pSrc = new Int32Array(P); V12.pDst = new Int32Array(P);
+        for (let p = 0; p < P; p++) {
+          const sn = RGE.pairNode[p], dn = RGE.pairDest[p];
+          V12.pSrc[p] = sn < NC ? FJ.actOfRoute[sn] : -1;
+          V12.pDst[p] = dn < NC ? FJ.actOfRoute[dn] : -1;
+        }
+        const rnd = v12RandFactory();
+        V12.pr1 = new Int32Array(P); V12.pr2 = new Int32Array(P);
+        for (let p = 0; p < P; p++) { V12.pr1[p] = rnd(); V12.pr2[p] = rnd(); }
+        V12.na1 = new Int32Array(NA); V12.na2 = new Int32Array(NA);
+        for (let a = 0; a < NA; a++) { V12.na1[a] = rnd(); V12.na2[a] = rnd(); }
+        const E = RGE.loopWids.length;
+        V12.zl1 = new Int32Array(E); V12.zl2 = new Int32Array(E);
+        for (let i = 0; i < E; i++) { V12.zl1[i] = rnd(); V12.zl2[i] = rnd(); }
+        V12.actRoute = new Int32Array(NA); V12.actRoute.fill(-1);
+        for (let n = 0; n < NC; n++) { const a = FJ.actOfRoute[n]; if (a >= 0) V12.actRoute[a] = n; }
+        V12.inc = new Array(NA);
+        for (let a = 0; a < NA; a++) V12.inc[a] = [];
+        for (let p = 0; p < P; p++) {
+          const s = V12.pSrc[p], d = V12.pDst[p];
+          if (s >= 0) V12.inc[s].push(p);
+          if (d >= 0 && d !== s) V12.inc[d].push(p);
+        }
+
+        // [fast] 활성 목적지 전용 평탄 인접 리스트 (정적 — v12InitTables 에서 1회)
+        {
+          const pOff0 = RGE.pairOff, pDest0 = RGE.pairDest, NC0 = RGE.nodeCount;
+          const act0 = RGE.FJ.actOfRoute;
+          const off = new Int32Array(NC0 + 1);
+          let m = 0;
+          for (let u = 0; u < NC0; u++) { off[u] = m; for (let p = pOff0[u], e = pOff0[u + 1]; p < e; p++) { const d = pDest0[p]; if (d < NC0 && act0[d] >= 0) m++; } }
+          off[NC0] = m;
+          const ap = new Int32Array(m), ad = new Int32Array(m), aa = new Int32Array(m);
+          let k2 = 0;
+          for (let u = 0; u < NC0; u++) { for (let p = pOff0[u], e = pOff0[u + 1]; p < e; p++) { const d = pDest0[p]; if (d < NC0 && act0[d] >= 0) { ap[k2] = p; ad[k2] = d; aa[k2] = act0[d]; k2++; } } }
+          V12.aOff = off; V12.aP = ap; V12.aD = ad; V12.aA = aa;
+          { const pe = new Int32Array(RGE.pairCount); pe.fill(-1);
+            for (let e = 0; e < m; e++) pe[ap[e]] = e;
+            V12.pairEdge = pe; V12.aOK = new Uint8Array(m); V12.aE = new Int32Array(m);
+            const ebd0 = new Array(NA); for (let a = 0; a < NA; a++) ebd0[a] = [];
+            for (let e = 0; e < m; e++) ebd0[aa[e]].push(e); V12.eByDst = ebd0; }
+          V12.ev1 = new Int32Array(NA); V12.ev2 = new Int32Array(NA);
+          V12.cv1 = new Int32Array(RGE.pairCount); V12.cv2 = new Int32Array(RGE.pairCount);
+          V12.byDst = new Array(NA); for (let a = 0; a < NA; a++) V12.byDst[a] = [];
+          for (let p = 0; p < P; p++) { const d = V12.pDst[p]; if (d >= 0) V12.byDst[d].push(p); }
+        }
+        V12.nodeAlive = new Int32Array(NC);
+        V12.t9flag = new Int8Array(NA);
+        V12.t9gen = new Int32Array(NC);
+        V12.ready = true;
+      }
+      // 노드 a 가 미정(1)에서 확정(0/2)으로 바뀌기 직전에 호출: 노드 항 + 그 노드에 닿는 살아있는 쌍 항 제거
+      function v12NodeDecided(a) {
+        if (!V12.on) return;
+        V12.flips++;
+        if (V12.reach) return;
+        V12.ru1 = (V12.ru1 ^ V12.na1[a]) | 0;
+        V12.ru2 = (V12.ru2 ^ V12.na2[a]) | 0;
+        const inc = V12.inc[a], st = JD.st, pL = JD.pairLeft;
+        for (let i = 0; i < inc.length; i++) {
+          const p = inc[i], k = pL[p];
+          if (k <= 0) continue;
+          const s = V12.pSrc[p], d = V12.pDst[p];
+          if (s === a && d === a) {
+            V12.ru1 = (V12.ru1 - Math.imul(V12.pr1[p], k)) | 0;
+            V12.ru2 = (V12.ru2 - Math.imul(V12.pr2[p], k)) | 0;
+            continue;
+          }
+          const o = (s === a) ? d : s;
+          if (o < 0 || st[o] !== 1) continue;   // 반대쪽이 이미 확정 → 그때 제거됨
+          V12.ru1 = (V12.ru1 - Math.imul(V12.pr1[p], k)) | 0;
+          V12.ru2 = (V12.ru2 - Math.imul(V12.pr2[p], k)) | 0;
+        }
+      }
+      // st[p] 를 1 에서 확정으로 바꾸는 모든 지점에서 부른다
+      function v12FlipHook(a) {
+        if (!V12.on) return;
+        V12.flips++;
+        if (!V12.reach) v12NodeDecided(a); else { v12EvDecide(a); v12OKDecide(a); }
+        if (V12.t9) {
+          const inc = V12.inc[a], pL = JD.pairLeft, pDst = V12.pDst;
+          for (let i = 0; i < inc.length; i++) {
+            const p = inc[i];
+            if (pDst[p] === a && pL[p] > 0) V12.t9pending.push(RGE.pairNode[p]);
+          }
+        }
+      }
+      // ru1/ru2 를 현재 JD 상태에서 처음부터 다시 계산 (검증·jdInit 용)
+      function v12ReduceAll() {
+        const st = JD.st, pL = JD.pairLeft;
+        const NA = st.length, P = RGE.pairCount;
+        let ru1 = 0, ru2 = 0;
+        for (let a = 0; a < NA; a++) if (st[a] === 1) { ru1 = (ru1 ^ V12.na1[a]) | 0; ru2 = (ru2 ^ V12.na2[a]) | 0; }
+        for (let p = 0; p < P; p++) {
+          const k = pL[p]; if (k <= 0) continue;
+          const s = V12.pSrc[p], d = V12.pDst[p];
+          if (s < 0 || d < 0 || st[s] !== 1 || st[d] !== 1) continue;
+          ru1 = (ru1 + Math.imul(V12.pr1[p], k)) | 0;
+          ru2 = (ru2 + Math.imul(V12.pr2[p], k)) | 0;
+        }
+        V12.ru1 = ru1; V12.ru2 = ru2;
+      }
+      // 돌림(루프) 상태 해시 — 탐색 중에는 변하지 않으므로 jdInit 때 한 번 계산
+      function v12LoopHash() {
+        const E = RGE.loopWids.length, lw = RGE.loopWids, lpart = RGE.loopPartners, used = RS.used;
+        let h1 = 0, h2 = 0;
+        for (let li = 0; li < E; li++) {
+          let tag = 0; // 0 = 안 씀(상쇄), 1 = 씀, 2 = 승리 수(짝 모두 씀)
+          if (used[lw[li]]) tag = 1;
+          else {
+            const ps = lpart[li]; let all = true;
+            for (let k = 0; k < ps.length; k++) if (!used[ps[k]]) { all = false; break; }
+            if (all) tag = 2;
+          }
+          if (tag === 1) { h1 = (h1 ^ V12.zl1[li]) | 0; h2 = (h2 ^ V12.zl2[li]) | 0; }
+          else if (tag === 2) { h1 = (h1 + V12.zl1[li]) | 0; h2 = (h2 + V12.zl2[li]) | 0; }
+        }
+        V12.hl1 = h1; V12.hl2 = h2;
+      }
+      // 축소 그래프 열쇠 (52비트)
+      function v12RKey(node) {
+        const z1 = node < RGE.zn1.length ? RGE.zn1[node] : 0;
+        const z2 = node < RGE.zn2.length ? RGE.zn2[node] : 0;
+        const h1 = (V12.ru1 ^ V12.hl1 ^ z1) | 0;
+        const h2 = (V12.ru2 ^ V12.hl2 ^ z2) | 0;
+        return ((((h1 >>> 7) & 0x1FFFFFF)) * 134217728) + (((h2 >>> 5) & 0x7FFFFFF));
+      }
+      // RGE 쌍 p 의 남은 수 감소 직전(dec=1): 살아있으면 기여 1칸 빼고, 노드별 살아있는 아웃 쌍 수 갱신
+      function v12OnUseRGE(p, dec) {
+        const k = JD.pairLeft[p];
+        if (V12.reach && k > 0) { V12.cv1[p] -= V12.pr1[p]; V12.cv2[p] -= V12.pr2[p]; const s = V12.pSrc[p], d = V12.pDst[p]; if (s >= 0 && d >= 0 && JD.st[d] === 1) v12EvSet(s, -V12.pr1[p], -V12.pr2[p]); }
+        if (V12.reach && k === 1) { const pe = V12.pairEdge[p]; if (pe >= 0) { V12.aOK[pe] = 0; V12.aE[pe] = 0; } }
+        if (V12.t9) {
+          const sn = RGE.pairNode[p];
+          if (k === 1) {
+            if (sn < V12.nodeAlive.length) {
+              V12.nodeAlive[sn]--;
+              V12.t9pending.push(sn);
+            }
+            if (sn < RGE.nodeCount) {
+              const a = RGE.FJ.actOfRoute[sn];
+              if (a >= 0 && V12.t9flag[a] === 1 && RGE.pairDest[p] === sn) V12.t9flip++;
+            }
+          }
+        }
+        if (!V12.reach && k > 0) {
+          const s = V12.pSrc[p], d = V12.pDst[p];
+          if (s >= 0 && d >= 0 && JD.st[s] === 1 && JD.st[d] === 1) {
+            V12.ru1 = (V12.ru1 - dec * V12.pr1[p]) | 0;
+            V12.ru2 = (V12.ru2 - dec * V12.pr2[p]) | 0;
+          }
+        }
+      }
+      function v12OnUndoRGE(p, wasZero) {
+        if (V12.reach) {
+          V12.cv1[p] += V12.pr1[p]; V12.cv2[p] += V12.pr2[p];
+          const s = V12.pSrc[p], d = V12.pDst[p];
+          if (s >= 0 && d >= 0 && JD.st[d] === 1) v12EvSet(s, V12.pr1[p], V12.pr2[p]);
+          if (wasZero) { const pe = V12.pairEdge[p]; if (pe >= 0) { const on = JD.st[d] === 1 ? 1 : 0; V12.aOK[pe] = on; V12.aE[pe] = on ? 1 : 0; } }
+        }
+        if (!V12.t9) return;
+        const sn = RGE.pairNode[p];
+        if (wasZero && sn < V12.nodeAlive.length) V12.nodeAlive[sn]++;
+      }
+
+      // ---- [f11] cv[a,p] = pr[p]*pL[p] 유지(확정/복원 루프에서 곱셈 제거) + 간선 인코딩 aE[e]=dest+1(0=불가) ----
+      function v12EvSet(s, d1, d2) {
+        V12.ev1[s] = (V12.ev1[s] + d1) | 0; V12.ev2[s] = (V12.ev2[s] + d2) | 0;
+      }
+      function v12EvRebuild() {
+        const NA = RGE.FJ.NA, P = RGE.pairCount, pL = JD.pairLeft, st = JD.st;
+        const ev1 = V12.ev1, ev2 = V12.ev2, cv1 = V12.cv1, cv2 = V12.cv2;
+        ev1.fill(0); ev2.fill(0);
+        for (let p = 0; p < P; p++) {
+          const k = pL[p];
+          cv1[p] = V12.pr1[p] * k; cv2[p] = V12.pr2[p] * k;
+          if (k <= 0) continue;
+          const s = V12.pSrc[p], d = V12.pDst[p];
+          if (s < 0 || d < 0 || st[d] !== 1) continue;
+          ev1[s] = (ev1[s] + cv1[p]) | 0; ev2[s] = (ev2[s] + cv2[p]) | 0;
+        }
+      }
+      function v12EvDecide(x) {
+        const list = V12.byDst[x];
+        if (!list) return;
+        const ev1 = V12.ev1, ev2 = V12.ev2, cv1 = V12.cv1, cv2 = V12.cv2, pSrc = V12.pSrc;
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i], s = pSrc[p];
+          if (s < 0) continue;
+          ev1[s] = (ev1[s] - cv1[p]) | 0; ev2[s] = (ev2[s] - cv2[p]) | 0;
+        }
+      }
+      function v12EvUndoDecide(x) {
+        const list = V12.byDst[x];
+        if (!list) return;
+        const ev1 = V12.ev1, ev2 = V12.ev2, cv1 = V12.cv1, cv2 = V12.cv2, pSrc = V12.pSrc;
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i], s = pSrc[p];
+          if (s < 0) continue;
+          ev1[s] = (ev1[s] + cv1[p]) | 0; ev2[s] = (ev2[s] + cv2[p]) | 0;
+        }
+      }
+      function v12OKDecide(x) { const list = V12.eByDst[x], ok = V12.aOK, aE = V12.aE; for (let i = 0; i < list.length; i++) { ok[list[i]] = 0; aE[list[i]] = 0; } }
+      function v12OKUndoDecide(x) { const list = V12.eByDst[x], ok = V12.aOK, aE = V12.aE, aD = V12.aD, ap = V12.aP, pL = JD.pairLeft; for (let i = 0; i < list.length; i++) { const e = list[i]; const on = pL[ap[e]] > 0 ? 1 : 0; ok[e] = on; aE[e] = on ? aD[e] + 1 : 0; } }
+      function v12OKRebuild() {
+        const ok = V12.aOK, aE = V12.aE, aD = V12.aD, ap = V12.aP, aa = V12.aA, pL = JD.pairLeft, st = JD.st;
+        for (let e = 0; e < ok.length; e++) { const on = (pL[ap[e]] > 0 && st[aa[e]] === 1) ? 1 : 0; ok[e] = on; aE[e] = on ? aD[e] + 1 : 0; }
+      }
+      // 이 수 wid 를 쓰면 JD 확정(전파)이 일어나는가 — 그런 '복잡한' 수는 자식 열쇠를 건너뛴다.
+      function v12ChildSimple(wid) {
+        const FJ = RGE.FJ, st = JD.st, pL = JD.pairLeft;
+        const fw = FJ.widOfRoute[wid];
+        if (fw >= 0) {
+          for (let slot = 0; slot < 3; slot++) {
+            const gp = slot === 0 ? FJ.wpA[fw] : (slot === 1 ? FJ.wpB[fw] : FJ.wpC[fw]);
+            if (gp < 0) break;
+            const pTag = FJ.pairToAct[gp];
+            if (pTag < 0) continue;
+            if (JD.pairCnt[pTag] === 1) {
+              const u = FJ.apNode[pTag];
+              const dd = FJ.apDestAct[pTag];
+              if (st[u] === 1 && dd >= 0 && st[dd] === 1 && JD.cU[u] === 1) return false;
+            }
+          }
+        }
+        if (V12.t9) {
+          const wp = RGE.widPairs[wid];
+          if (wp) {
+            const pOff = RGE.pairOff, pDest = RGE.pairDest, act = RGE.FJ.actOfRoute, NC = RGE.nodeCount;
+            for (let i = 0; i < wp.length; i++) {
+              const q = wp[i];
+              if (pL[q] !== 1) continue;
+              const sn = RGE.pairNode[q];
+              // 이 수 뒤 sn 의 '미정 dest 로 가는 살아있는 아웃 쌍' 수를 정확히 세어 정리 9 확정 여부 확인
+              let cnt = 0, soleP = -1;
+              for (let p2 = pOff[sn], e2 = pOff[sn + 1]; p2 < e2; p2++) {
+                let kk = pL[p2];
+                for (let j = 0; j < wp.length; j++) if (wp[j] === p2) { kk--; break; }
+                if (kk <= 0) continue;
+                const d2 = pDest[p2]; const ad2 = d2 < NC ? act[d2] : -1;
+                if (ad2 < 0 || st[ad2] !== 1) continue;
+                cnt++; soleP = p2;
+                if (cnt > 1) break;
+              }
+              if (cnt === 1 && pDest[soleP] === sn) return false; // 정리 9 확정이 일어날 수 → 복잡
+            }
+          }
+        }
+        return true;
+      }
+      // 자식 상태(이 수 wid 를 쓴 직후)의 축소 열쇠 — 복잡한 수는 0(건너뜀).
+      //  확정이 없다면 남은 상태는 (RGE 쌍 남은 수 -1) 뿐이므로 전체-미정 해시를 O(1)로 계산.
+      function v12ChildKey(wid, dest) {
+        const st = JD.st, pL = JD.pairLeft;
+        if (!v12ChildSimple(wid)) return 0;
+        const wp = RGE.widPairs[wid];
+        let d1 = 0, d2 = 0;
+        if (wp) {
+          for (let i = 0; i < wp.length; i++) {
+            const q = wp[i], k = pL[q];
+            if (k <= 0) continue;
+            const s = V12.pSrc[q], d = V12.pDst[q];
+            if (s >= 0 && d >= 0 && st[s] === 1 && st[d] === 1) { d1 = (d1 + V12.pr1[q]) | 0; d2 = (d2 + V12.pr2[q]) | 0; }
+          }
+        }
+        const h1 = ((V12.ru1 - d1) ^ V12.hl1 ^ RGE.zn1[dest]) | 0;
+        const h2 = ((V12.ru2 - d2) ^ V12.hl2 ^ RGE.zn2[dest]) | 0;
+        return ((((h1 >>> 7) & 0x1FFFFFF)) * 134217728) + (((h2 >>> 5) & 0x7FFFFFF));
+      }
+      // 도달 가능(정리 13) 미정 부분그래프 열쇠 — 현재 상태(또는 vwid 를 쓴 직후 상태)에서
+      //  node 로부터 미정·생존 간선으로 도달 가능한 노드만 해시한다 (이끼 '치환표' 이중 열쇠의 정확한 형태).
+      const V12R = { mark: null, q: null, gen: 0 };
+      function v12ReachKey(node, vwid) {
+        if (!V12R.mark) { V12R.mark = new Int32Array(RGE.nodeCount); V12R.q = new Int32Array(RGE.nodeCount + 4); }
+        const st = JD.st, pL = JD.pairLeft, act = RGE.FJ.actOfRoute, NC = RGE.nodeCount;
+        const a0 = node < NC ? act[node] : -1;
+        if (a0 < 0 || st[a0] !== 1) return 0;
+        const mark = V12R.mark, q = V12R.q, na1 = V12.na1, na2 = V12.na2, ev1 = V12.ev1, ev2 = V12.ev2;
+        const aOff = V12.aOff, aE = V12.aE, aOK = V12.aOK, aD = V12.aD;
+        let gen = ++V12R.gen; if (gen > 0x3fffffff) { mark.fill(0); gen = V12R.gen = 1; }
+        let vp = null;
+        if (vwid >= 0) {
+          vp = RGE.widPairs[vwid];
+          if (vp) for (let i = 0; i < vp.length; i++) {
+            const p2 = vp[i]; pL[p2]--;
+            const s2 = V12.pSrc[p2], d2 = V12.pDst[p2];
+            if (s2 >= 0 && d2 >= 0 && st[d2] === 1) v12EvSet(s2, -V12.pr1[p2], -V12.pr2[p2]);
+            V12.cv1[p2] -= V12.pr1[p2]; V12.cv2[p2] -= V12.pr2[p2];
+            if (pL[p2] === 0) { const __pe = V12.pairEdge[p2]; if (__pe >= 0) aOK[__pe] = 0; }
+          }
+        }
+        let qh = 0, qt = 0, h1 = 0, h2 = 0;
+        mark[node] = gen; q[qt++] = node;
+        while (qh < qt) {
+          const u = q[qh++];
+          const au = act[u];
+          h1 = ((h1 ^ na1[au]) + ev1[au]) | 0; h2 = ((h2 ^ na2[au]) + ev2[au]) | 0;
+          for (let e = aOff[u], ee = aOff[u + 1]; e < ee; e++) {
+            const dd = aE[e];
+            if (dd === 0) continue;
+            const d = aD[e];
+            if (mark[d] !== gen) { mark[d] = gen; q[qt++] = d; }
+          }
+        }
+        if (vp) for (let i = 0; i < vp.length; i++) {
+          const p2 = vp[i]; pL[p2]++;
+          const s2 = V12.pSrc[p2], d2 = V12.pDst[p2];
+          if (s2 >= 0 && d2 >= 0 && st[d2] === 1) v12EvSet(s2, V12.pr1[p2], V12.pr2[p2]);
+          V12.cv1[p2] += V12.pr1[p2]; V12.cv2[p2] += V12.pr2[p2];
+          if (pL[p2] === 1) { const __pe = V12.pairEdge[p2]; if (__pe >= 0) aOK[__pe] = 1; }
+        }
+        const z1 = node < RGE.zn1.length ? RGE.zn1[node] : 0;
+        const z2 = node < RGE.zn2.length ? RGE.zn2[node] : 0;
+        h1 = (h1 ^ V12.hl1 ^ z1) | 0; h2 = (h2 ^ V12.hl2 ^ z2) | 0;
+        return ((((h1 >>> 7) & 0x1FFFFFF)) * 134217728) + (((h2 >>> 5) & 0x7FFFFFF));
+      }
+      function v12EntryKey(node) {
+        if (!V12.on || !V12.dk) return 0;
+        return V12.reach ? v12ReachKey(node, -1) : v12RKey(node);
+      }
+      function v12ExpandChildKey(wid, dest) {
+        if (!V12.on || !V12.dk) return 0;
+        if (V12.reach) return v12ChildSimple(wid) ? v12ReachKey(dest, wid) : 0;
+        return v12ChildKey(wid, dest);
+      }
+      // 정리 9: 노드 b(활성·미정)의 '미정 dest 로 가는 살아있는 RGE 아웃 쌍'이 자기 자신으로 돌아오는 쌍 하나뿐이면
+      //  (다른 살아있는 수는 결정된 승리 dest 로 가는 지는 수뿐) 남은 단어 수 홀짝으로 b 를 확정:
+      //  홀수 → 승리(2), 짝수 → 패배(0).
+      function v12Thm9Check(n) {
+        const FJ = RGE.FJ;
+        const a = n < RGE.nodeCount ? FJ.actOfRoute[n] : -1;
+        if (a < 0 || JD.st[a] !== 1) return;
+        const pOff = RGE.pairOff, pL = JD.pairLeft, pDest = RGE.pairDest, act = FJ.actOfRoute, st = JD.st, NC = RGE.nodeCount;
+        let sole = -1;
+        for (let p = pOff[n], e = pOff[n + 1]; p < e; p++) {
+          if (pL[p] <= 0) continue;
+          const d = pDest[p]; const ad = d < NC ? act[d] : -1;
+          if (ad < 0 || st[ad] !== 1) continue;   // 결정된 dest 로 가는 수는 지는 수 → 무의미
+          if (sole >= 0) return;
+          sole = p;
+        }
+        if (sole < 0 || pDest[sole] !== n) return;
+        const k = pL[sole];
+        const v = (k & 1) ? 2 : 0;
+        if (V12.on) { v12NodeDecided(a); if (V12.reach) { v12EvDecide(a); v12OKDecide(a); } }
+        JD.trA.push(JD.st); JD.trI.push(a); JD.trO.push(1);
+        JD.trA.push(V12.t9flag); JD.trI.push(a); JD.trO.push(0);
+        JD.st[a] = v; JD.q[JD.qt++] = a;
+        V12.t9flag[a] = 1; V12.t9decided++;
+      }
+      function v12Thm9AfterUse() {
+        const pend = V12.t9pending;
+        while (pend.length) {
+          const n = pend.pop();
+          v12Thm9Check(n);
+        }
+      }
+      function v12JdInitHook() {
+        v12InitTables();
+        V12.on = false;
+        // 노드별 살아있는 RGE 아웃 쌍 수
+        V12.nodeAlive.fill(0);
+        V12.t9flag.fill(0);
+        const pL = JD.pairLeft;
+        for (let p = 0; p < RGE.pairCount; p++) if (pL[p] > 0) V12.nodeAlive[RGE.pairNode[p]]++;
+        v12ReduceAll();
+        v12LoopHash();
+        v12EvRebuild();
+        V12.ruSt.length = 0; V12.t9pending.length = 0;
+        V12.on = true;
+        if (V12.t9) {
+          JD.qh = 0; JD.qt = 0;
+          for (let g9 = 0; g9 < 16; g9++) {
+            V12.t9pending.length = 0;
+            const before9 = V12.t9decided;
+            for (let n = 0; n < RGE.nodeCount; n++) v12Thm9Check(n);
+            jdRunQueue();
+            if (V12.t9decided === before9) break;
+          }
+          V12.t9pending.length = 0;
+        }
+        if (V12.reach) v12OKRebuild();
+      }
+      // 검증용: 증분 ru1/ru2 와 처음부터 계산한 값의 불일치 확인
+      function v12AuditRU() {
+        if (!V12.ready || !V12.on) return 0;
+        const a1 = V12.ru1, a2 = V12.ru2;
+        v12ReduceAll();
+        const b1 = V12.ru1, b2 = V12.ru2;
+        V12.ru1 = a1; V12.ru2 = a2;
+        if (a1 !== b1 || a2 !== b2) { V12.ruMismatch++; return 1; }
+        return 0;
       }
       // [6차] 치환표(TT) — 이끼 공개 문서 '치환표' 방식
       //  · 처음부터 정해 둔 고정 크기(2^18 묶음 × 4칸 = 1,048,576칸)라 탐색이 길어져도 메모리가 늘지 않고,
@@ -3327,10 +3748,10 @@
             TA.push(cU); TI.push(p); TO.push(cU[p]); cU[p]--;
             if (sd === 0) {
               TA.push(cL); TI.push(p); TO.push(cL[p]); cL[p]++;
-              TA.push(st); TI.push(p); TO.push(1); st[p] = 2; q[qt++] = p;
+              TA.push(st); TI.push(p); TO.push(1); v12FlipHook(p); st[p] = 2; q[qt++] = p;
             } else {
               TA.push(cW); TI.push(p); TO.push(cW[p]); cW[p]++;
-              if (cW[p] === deg[p]) { TA.push(st); TI.push(p); TO.push(1); st[p] = 0; q[qt++] = p; }
+              if (cW[p] === deg[p]) { TA.push(st); TI.push(p); TO.push(1); v12FlipHook(p); st[p] = 0; q[qt++] = p; }
             }
           }
         }
@@ -3354,7 +3775,7 @@
             const n = ns[k];
             if (st[n] !== 1) continue;
             if (log) jdSave(st, n);
-            st[n] = 2; q[JD.qt++] = n;
+            v12FlipHook(n); st[n] = 2; q[JD.qt++] = n;
           }
         }
       }
@@ -3383,8 +3804,8 @@
           else if (sd === 2) { if (log) { TA.push(cW); TI.push(u); TO.push(cW[u]); } cW[u]--; }
           else { if (log) { TA.push(cU); TI.push(u); TO.push(cU[u]); } cU[u]--; }
           if (st[u] !== 1) continue;
-          if (cL[u] > 0) { if (log) { TA.push(st); TI.push(u); TO.push(1); } st[u] = 2; q[JD.qt++] = u; }
-          else if (cW[u] === deg[u]) { if (log) { TA.push(st); TI.push(u); TO.push(1); } st[u] = 0; q[JD.qt++] = u; }
+          if (cL[u] > 0) { if (log) { TA.push(st); TI.push(u); TO.push(1); } v12FlipHook(u); st[u] = 2; q[JD.qt++] = u; }
+          else if (cW[u] === deg[u]) { if (log) { TA.push(st); TI.push(u); TO.push(1); } v12FlipHook(u); st[u] = 0; q[JD.qt++] = u; }
         }
       }
 
@@ -3433,6 +3854,7 @@
           if (loopSet.has(RGE.wordStr[w])) jdLoopCheck(w, false);
         }
         jdRunQueue();
+        v12JdInitHook();
       }
 
       // ======================================================================
@@ -3498,13 +3920,16 @@
       // 단어 사용(탐색 중): 쌍 카운트 + 사전 전체 그래프 증분 판별 + 돌림 승리 수
       function jdOnUse(wid) {
         JD.ck.push(JD.trA.length);
+        if (V12.ready && V12.on && !V12.reach) V12.ruSt.push(V12.ru1, V12.ru2);
         if (!JD.pairLeft) return;
         const pL = JD.pairLeft;
         const wp = RGE.widPairs[wid];
         if (wp) {
           const nPO = JD.nodePairOpen, pNode = RGE.pairNode;
           for (let i = 0; i < wp.length; i++) {
-            const p = wp[i]; pL[p]--; if (pL[p] === 0) nPO[pNode[p]]--;
+            const p = wp[i];
+            if (V12.ready && V12.on) v12OnUseRGE(p, 1);
+            pL[p]--; if (pL[p] === 0) nPO[pNode[p]]--;
           }
         }
         const fid = RGE.widFirstId[wid];
@@ -3514,20 +3939,29 @@
         if (fw >= 0) jdRemoveFull(fw, true);
         jdLoopCheck(wid, true);
         jdRunQueue();
+        if (V12.ready && V12.on && V12.t9) {
+          for (let g9 = 0; g9 < 8 && V12.t9pending.length; g9++) { v12Thm9AfterUse(); jdRunQueue(); }
+          V12.t9pending.length = 0;
+        }
       }
 
       function jdOnUndo(wid) {
         const ck = JD.ck.pop();
         const A = JD.trA, I = JD.trI, O = JD.trO;
-        for (let k = A.length - 1; k >= ck; k--) A[k][I[k]] = O[k];
+        for (let k = A.length - 1; k >= ck; k--) {
+          const __arr = A[k], __i = I[k], __o = O[k];
+          if (__arr === JD.st && __o === 1 && __arr[__i] !== 1 && V12.ready && V12.on && V12.reach) { __arr[__i] = 1; v12EvUndoDecide(__i); v12OKUndoDecide(__i); continue; }
+          __arr[__i] = __o;
+        }
         A.length = ck; I.length = ck; O.length = ck;
+        if (V12.ready && V12.on && !V12.reach && V12.ruSt.length >= 2) { V12.ru2 = V12.ruSt.pop(); V12.ru1 = V12.ruSt.pop(); }
         const pL = JD.pairLeft;
         if (!pL) return;
         const wp = RGE.widPairs[wid];
         if (wp) {
           const nPO = JD.nodePairOpen, pNode = RGE.pairNode;
           for (let i = 0; i < wp.length; i++) {
-            const p = wp[i]; if (pL[p] === 0) nPO[pNode[p]]++; pL[p]++;
+            const p = wp[i]; const __z = pL[p] === 0; if (__z) nPO[pNode[p]]++; if (V12.ready && V12.on) v12OnUndoRGE(p, __z); pL[p]++;
           }
         }
         const fid = RGE.widFirstId[wid];
@@ -3636,6 +4070,7 @@
         rsEnsureDepth(depth);
         const cWid = RS.cWid[depth], cDest = RS.cDest[depth], cPn = RS.cPn[depth], cDn = RS.cDn[depth];
         const cScore = RS.cScore[depth];
+        const cRK = RS.cRK[depth];
         const pL = JD.pairLeft, used = RS.used;
         const pOff = RGE.pairOff, pDest = RGE.pairDest, pWids = RGE.pairWids;
         const z1 = RGE.z1, z2 = RGE.z2, zn1 = RGE.zn1, zn2 = RGE.zn2;
@@ -3649,13 +4084,19 @@
           const dest = pDest[p];
           const sd = jdLabel(dest);
           let pn0, dn0, sc;
-          if (sd === 0) { pn0 = INF; dn0 = 0; sc = -1500000000; }
-          else if (sd === 2) { pn0 = 0; dn0 = INF; sc = 1500000000; }
+          if (sd === 0) { pn0 = INF; dn0 = 0; sc = -1500000000; cRK[nc] = 0; }
+          else if (sd === 2) { pn0 = 0; dn0 = INF; sc = 1500000000; cRK[nc] = 0; }
           else {
             const chH1 = baseH1 ^ (zn1[dest] | 0) ^ z1[wid];
             const chH2 = baseH2 ^ (zn2[dest] | 0) ^ z2[wid];
             const ck = (((chH1 >>> 7) & 0x1FFFFFF) * 134217728) + ((chH2 >>> 5) & 0x7FFFFFF);
-            const tv = ttLookup(ck);
+            let tv = ttLookup(ck);
+            let childRk = 0;
+            if (tv === undefined && V12.on && V12.dk && V12.childSeed) {
+              const ck2 = v12ExpandChildKey(wid, dest);
+              if (ck2) { childRk = ck2; tv = ttLookup(ck2); }
+            }
+            cRK[nc] = childRk;
             if (tv !== undefined) {
               const tp = Math.floor(tv / RGE.TT_PACK);
               const td2 = tv - tp * RGE.TT_PACK;
@@ -3680,14 +4121,14 @@
         // 무브 오더링 (점수 오름차순 · 동점이면 첫 음절 이름순 → 끝 음절 이름순)
         const wStrO = RGE.wordStr, nStrO = RGE.nodes;
         for (let i = 1; i < nc; i++) {
-          const tw = cWid[i], td3 = cDest[i], tpn = cPn[i], tdn = cDn[i], ts = cScore[i];
+          const tw = cWid[i], td3 = cDest[i], tpn = cPn[i], tdn = cDn[i], ts = cScore[i], trk = cRK[i];
           const tfc = wStrO[tw].charAt(0), tds = nStrO[td3];
           let j = i - 1;
           while (j >= 0 && (cScore[j] > ts || (cScore[j] === ts && (wStrO[cWid[j]].charAt(0) > tfc || (wStrO[cWid[j]].charAt(0) === tfc && nStrO[cDest[j]] > tds))))) {
-            cWid[j + 1] = cWid[j]; cDest[j + 1] = cDest[j]; cPn[j + 1] = cPn[j]; cDn[j + 1] = cDn[j]; cScore[j + 1] = cScore[j];
+            cWid[j + 1] = cWid[j]; cDest[j + 1] = cDest[j]; cPn[j + 1] = cPn[j]; cDn[j + 1] = cDn[j]; cScore[j + 1] = cScore[j]; cRK[j + 1] = cRK[j];
             j--;
           }
-          cWid[j + 1] = tw; cDest[j + 1] = td3; cPn[j + 1] = tpn; cDn[j + 1] = tdn; cScore[j + 1] = ts;
+          cWid[j + 1] = tw; cDest[j + 1] = td3; cPn[j + 1] = tpn; cDn[j + 1] = tdn; cScore[j + 1] = ts; cRK[j + 1] = trk;
         }
         return nc;
       }
@@ -3697,9 +4138,10 @@
       //  · 자식 문턱: pn 은 thDn − (열린 자식 − 1), dn 은 min(thPn, 둘째 dn × 1.25)
       //  · 판별(JD)로 확정된 국면은 자식을 만들지 않고 (0,∞)/(∞,0) 으로 끝낸다.
       const RS_FRAMES = [];
-      function rsSolve(node0, depth0, thPn0, thDn0) {
+      function rsSolve(node0, depth0, thPn0, thDn0, rkPass0) {
         const INF = RS.INF, UNB = RS.UNB;
         let sp = 0;
+        let rkPass = rkPass0 || 0;
         let node = node0, depth = depth0, thPn = thPn0, thDn = thDn0;
         let resPn = 0, resDn = 0, resWork = 1;
         let cur = null;
@@ -3730,8 +4172,20 @@
               if (wa >= 0 && RGE.FJ.wkPassPair[wa] >= 0 && jdWeakWinActive(wa)) jst = 2;
             }
             resWork = 1;
-            if (jst === 0) { rsTTStore(key0, INF, 0, 1); resPn = INF; resDn = 0; }
-            else if (jst === 2) { rsTTStore(key0, 0, INF, 1); resPn = 0; resDn = INF; }
+            let rkey = 0;
+            const rkIn = rkPass; rkPass = 0;
+            if (jst === 0) {
+              rsTTStore(key0, INF, 0, 1);
+              rkey = (V12.on && V12.dk) ? (rkIn || v12EntryKey(node)) : 0;
+              if (rkey) rsTTStore(rkey, INF, 0, 1);
+              resPn = INF; resDn = 0;
+            }
+            else if (jst === 2) {
+              rsTTStore(key0, 0, INF, 1);
+              rkey = (V12.on && V12.dk) ? (rkIn || v12EntryKey(node)) : 0;
+              if (rkey) rsTTStore(rkey, 0, INF, 1);
+              resPn = 0; resDn = INF;
+            }
             else {
               const baseH1 = RS.h1 ^ RGE.zn1[node], baseH2 = RS.h2 ^ RGE.zn2[node];
               const TV = ttLookup(key0);
@@ -3742,9 +4196,20 @@
                 if (tp0 === 0 || td0 === 0 || tp0 >= thPn || td0 >= thDn) { resPn = tp0; resDn = td0; skipped = true; }
               }
               if (!skipped) {
+                rkey = (V12.on && V12.dk) ? (rkIn || v12EntryKey(node)) : 0;
+                if (rkey) {
+                  const TV2 = ttLookup(rkey);
+                  if (TV2 !== undefined) {
+                    const tp1 = Math.floor(TV2 / RGE.TT_PACK);
+                    const td1 = TV2 - tp1 * RGE.TT_PACK;
+                    if (tp1 === 0 || td1 === 0) { resPn = tp1; resDn = td1; skipped = true; }
+                  }
+                }
+              }
+              if (!skipped) {
                 const nc = rsExpand(node, depth, baseH1, baseH2);
                 if (nc === 0) {
-                  rsTTStore(key0, INF, INF, 1); resPn = INF; resDn = INF;
+                  rsTTStore(key0, INF, INF, 1); if (rkey) rsTTStore(rkey, INF, INF, 1); resPn = INF; resDn = INF;
                 } else {
                   const pnA = RS.cPn[depth], dnA = RS.cDn[depth];
                   let minDn = INF, maxPn = 0, open = 0;
@@ -3755,14 +4220,14 @@
                   }
                   const myPn = minDn;
                   const myDn = open === 0 ? 0 : Math.min(INF, maxPn + open - 1);
-                  rsTTStore(key0, myPn, myDn, 1);
+                  rsTTStore(key0, myPn, myDn, 1); if (rkey) rsTTStore(rkey, myPn, myDn, 1);
                   if (myPn === 0 || myDn === 0) { resPn = myPn; resDn = myDn; resWork = 1; }
                   else {
                     let fr = RS_FRAMES[sp];
-                    if (!fr) { fr = RS_FRAMES[sp] = { node: 0, depth: 0, thPn: 0, thDn: 0, nc: 0, myPn: 0, myDn: 0, open: 0, guard: 0, stall: 0, key0: 0, baseH1: 0, baseH2: 0, bestI: 0, wid: 0, prevPn: 0, prevDn: 0, phase: 0, wAcc: 0 }; }
+                    if (!fr) { fr = RS_FRAMES[sp] = { node: 0, depth: 0, thPn: 0, thDn: 0, nc: 0, myPn: 0, myDn: 0, open: 0, guard: 0, stall: 0, key0: 0, rkey: 0, baseH1: 0, baseH2: 0, bestI: 0, wid: 0, prevPn: 0, prevDn: 0, phase: 0, wAcc: 0 }; }
                     fr.node = node; fr.depth = depth; fr.thPn = thPn; fr.thDn = thDn; fr.nc = nc;
                     fr.myPn = myPn; fr.myDn = myDn; fr.open = open; fr.guard = 0; fr.stall = 0;
-                    fr.key0 = key0; fr.baseH1 = baseH1; fr.baseH2 = baseH2; fr.phase = 0; fr.wAcc = 0;
+                    fr.key0 = key0; fr.rkey = rkey; fr.baseH1 = baseH1; fr.baseH2 = baseH2; fr.phase = 0; fr.wAcc = 0;
                     cur = fr;
                     continue;
                   }
@@ -3805,6 +4270,7 @@
             } else cur.stall = 0;
             cur.myPn = newPn; cur.myDn = newDn; cur.open = newOpen;
             rsTTStore(cur.key0, cur.myPn, cur.myDn, cur.wAcc + 1);
+            if (cur.rkey) rsTTStore(cur.rkey, cur.myPn, cur.myDn, cur.wAcc + 1);
             if (cur.myPn === 0 || cur.myDn === 0) { resPn = cur.myPn; resDn = cur.myDn; resWork = cur.wAcc + 1; cur = null; if (sp === 0) { RS.rPn = resPn; RS.rDn = resDn; return; } sp--; cur = RS_FRAMES[sp]; cur.phase = 1; continue; }
           }
 
@@ -3859,6 +4325,7 @@
             }
             if (done) {
               rsTTStore(cur.key0, cur.myPn, cur.myDn, cur.wAcc + 1);
+              if (cur.rkey) rsTTStore(cur.rkey, cur.myPn, cur.myDn, cur.wAcc + 1);
               resPn = cur.myPn; resDn = cur.myDn; resWork = cur.wAcc + 1; cur = null;
               if (sp === 0) { RS.rPn = resPn; RS.rDn = resDn; return; }
               sp--; cur = RS_FRAMES[sp]; cur.phase = 1;
@@ -3869,6 +4336,7 @@
             cur.prevPn = pnA[bestI]; cur.prevDn = dnA[bestI];
             RS.h1 = cur.baseH1 ^ RGE.zn1[dest] ^ RGE.z1[wid];
             RS.h2 = cur.baseH2 ^ RGE.zn2[dest] ^ RGE.z2[wid];
+            rkPass = RS.cRK[dd][bestI];
             rsApply(wid);
             sp++;
             node = dest; depth = dd + 1; thPn = cThPn; thDn = cThDn;
