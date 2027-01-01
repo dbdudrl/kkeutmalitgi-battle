@@ -4763,28 +4763,26 @@
           }
         }
         // 2) 미증명(또는 전부 패배 증명): 지지 않는 후보를 고른다
-        //    [2026-12-30 2차 튜닝] 깊은 탐색 승리 추정 est(내 승리 확률 추정) 와
-        //    사전 전체 응수 기준 압박(fdSafe: 상대 안전 응수 수) · 2-ply 생존력(mySafeMin)의 가중 결합:
-        //        score = est - 0.18 * fdSafe + 0.04 * min(1, mySafeMin / 8)
-        //      · est = pn/(pn+dn) (자식=상대 차례 노드의 pn/dn → 내 승리 추정). dn·pn 이 INF(증명 불가)인 경우:
-        //          둘 다 INF(무승부) → 0.5 / dn=INF(내 승리 증명 불가) → 0 / pn=INF(상대 승리 증명 불가) → 1
-        //      · 가중치 0.18·0.04 는 44국면 감사(심판 대비 순위상관: mySafeMin +0.79 · fdSafe −0.76 · est 와의 정렬)로 고른 값.
+        //    [2027-01-01 14차] pn 우선 안전 점수 — 4차 개정에서 뒤집혔던 df-pn 방향을 바로잡는다.
+        //      · 자식(상대 차례) 노드의 pn = 상대가 승리를 증명하는 데 필요한 최소 갈래 수 → 작을수록 상대 승리 임박(내 지뢰).
+        //        그래서 미증명 후보끼리는 pn 이 클수록 안전하고, dn(상대 패배 증명수)은 작을수록 좋다.
+        //          score = pn* - 0.10 * dn* - 0.05 * fdSafe + 0.04 * min(1, mySafeMin / 8)
+        //      · pn* = pn >= INF ? 1e9 : pn (상대 승리 증명 불가 = 최우선) · dn* = dn >= INF ? 1e9 : dn (최후순위).
+        //      · 2027-01-01 1.5M국면 재검증(v14-minefield REPORT): 척삭 14수 즉멸(패배)→즉위식(생존),
+        //        옛 33수 기보 12수 축융(패배)→축대칭(생존), P1~P3·회귀 자리 유지. 전역 상수 4개만 쓰는 일반식(하드코딩 0).
         //    증명된 필승(rDn===0)은 위 1)에서 먼저 처리하고, 여기서는 미증명 후보끼리만 비교한다.
         const candIdx = [];
         for (let i = 0; i < rc; i++) if (rPn[i] > 0) candIdx.push(i);
         if (candIdx.length === 0) for (let i = 0; i < rc; i++) candIdx.push(i);
-        const ALPHA = 0.18, BETA = 0.04, INFK = 64;
+        const LAMBDA_DN = 0.10, ALPHA_FD = 0.05, BETA_SURV = 0.04, PN_INF_TERM = 1000000000;
         function unprovenScore(i) {
           const m = meta[i];
           const pn = rPn[i], dn = rDn[i];
-          let est;
-          if (pn >= INF && dn >= INF) est = 0.5;                            // 둘 다 INF: 무승부
-          else if (pn >= INF) est = 0.5 + 0.5 * (INFK / (INFK + dn));      // 상대 승리 증명 불가(내가 최소 무승부) — dn 이 작을수록 내 승리 쪽
-          else if (dn >= INF) est = 0.5 - 0.5 * (INFK / (INFK + pn));      // 내 승리 증명 불가 — pn 이 작을수록 상대 우세
-          else est = dn / (pn + dn);                                        // 미증명: 내 승리 추정 = dn/(pn+dn) (자식=상대 차례 노드: dn=상대 필패 증명수)
+          const pnTerm = pn >= INF ? PN_INF_TERM : pn;   // 상대 승리 증명 불가 = 가장 안전
+          const dnPen = dn >= INF ? PN_INF_TERM : dn;    // 상대 패배 증명 불가 = 가장 불리
           const fds = (m.fdSafe === undefined || m.fdSafe === null) ? m.safe : m.fdSafe;
           const surv = Math.min(1, (m.mySafeMin || 0) / 8);
-          return est - ALPHA * fds + BETA * surv;
+          return pnTerm - LAMBDA_DN * dnPen - ALPHA_FD * fds + BETA_SURV * surv;
         }
         candIdx.sort(function (a, b) {
           const qa = Math.round(unprovenScore(a) * 100), qb = Math.round(unprovenScore(b) * 100);
@@ -5214,14 +5212,13 @@ function rsProgressBestWord() {
     var best = -1e9, bw = meta[0] ? meta[0].word : null;
     for (var j = 0; j < rc; j++) {
       if (rPn[j] <= 0) continue;
-      var m = meta[j], pn = rPn[j], dn = rDn[j], est;
-      if (pn >= INF && dn >= INF) est = 0.5;
-      else if (pn >= INF) est = 0.5 + 0.5 * (64 / (64 + dn));
-      else if (dn >= INF) est = 0.5 - 0.5 * (64 / (64 + pn));
-      else est = dn / (pn + dn);
+      var m = meta[j], pn = rPn[j], dn = rDn[j];
+      // [14차] 메인 routeSearchFinish 의 unprovenScore 와 같은 pn 우선 안전 점수
+      var pnTerm = pn >= INF ? 1000000000 : pn;
+      var dnPen = dn >= INF ? 1000000000 : dn;
       var fds = (m.fdSafe === undefined || m.fdSafe === null) ? m.safe : m.fdSafe;
       var surv = Math.min(1, (m.mySafeMin || 0) / 8);
-      var sc = est - 0.18 * fds + 0.04 * surv;
+      var sc = pnTerm - 0.10 * dnPen - 0.05 * fds + 0.04 * surv;
       if (sc > best) { best = sc; bw = m.word; }
     }
     return bw;
