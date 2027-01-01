@@ -4866,7 +4866,8 @@
       // [10차] 고수 봇 깊은 수읽기 하한: 7초 연장이 끝나도 미증명이고 읽은 국면이 이보다 적으면
       //  국면 수 1,500,000에 도달하거나 절대 시간 상한 15초에 닿을 때까지 계속 탐색한다(증명되면 즉시 종료).
       //  · 빠른 기기(7초에 1.5M국면 이상)는 기존처럼 7초에 종료 → 속도 저하 0.
-      //  · 초보·중급 봇·수련 탭은 이 옵션을 넘기지 않으므로 기존 타이머·예산 그대로.
+      //  · 초보·중급 봇은 이 옵션을 넘기지 않으므로 기존 타이머·예산 그대로.
+      //  · AI 수련(🎓 coach) 탭의 고수 봇도 AI 대전과 같은 옵션(1,500,000국면·15초)을 넘긴다(2027-01-01 통일).
       const AI_ROUTE_HARD_MIN_NODES = 1500000;
       const AI_ROUTE_HARD_CAP_MS = 15000;
       const AI_TURN_SAFETY_MS = 900;
@@ -6828,9 +6829,13 @@ self.onmessage = function (ev) {
               coachPromptSub.textContent = `${coachBotName()}: 깊은 수읽기 중… ${p.nodes.toLocaleString()}국면`;
             }
           : null;
+        // [2027-01-01] AI 대전 고수 봇과 같은 깊은 수읽기 기준: 고수 봇(구엜룰·노룰)만 7초 연장 뒤에도
+        //  미증명이고 1,500,000국면 미만이면 국면 수 1,500,000 또는 절대 15초 상한까지 이어서 읽는다.
+        //  (초보·중급 봇과 다른 룰은 minNodes 0 · hardCapMs 0 → 기존 예산 그대로)
+        const hardDeep = coachDiff === "hard" && (coachRule === "guel" || coachRule === "norule");
         pickAiWordAsync(userWord, used, function (result) {
           coachFinishReply(userWord, seq, used, result);
-        }, { budgetMs: AI_ROUTE_BUDGET_COACH_MS, maxBudgetMs: AI_ROUTE_BUDGET_EXT_MAX_MS, wrap: wrap, onProgress: onProgress });
+        }, { budgetMs: AI_ROUTE_BUDGET_COACH_MS, maxBudgetMs: AI_ROUTE_BUDGET_EXT_MAX_MS, wrap: wrap, onProgress: onProgress, minNodes: hardDeep ? AI_ROUTE_HARD_MIN_NODES : 0, hardCapMs: hardDeep ? AI_ROUTE_HARD_CAP_MS : 0 });
       }
 
       function coachFinishReply(userWord, seq, used, result) {
