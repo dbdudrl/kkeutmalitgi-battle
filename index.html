@@ -2160,8 +2160,11 @@
         // [6차] 치환표(TT): 4칸 묶음 × 2^18묶음 = 1,048,576칸 고정 TypedArray.
         //  전체 clear 없이 탐색량(work) 기반 교체(증명된 값은 work ×4 가중으로 보호) — 이끼 공개 문서 '치환표' 방식.
         TT_WAYS: 4,
-        TT_BUCKETS: 262144,
-        TT_MASK: 262143,
+        // [11차] 치환표 크기 확대 — 2배(2^19 묶음 = 2,097,152칸, 약 42MB). 11차 45배 해부 실험에서 검증된 무부작용 개선
+        //  (자전축→축대칭 승 증명 3,514,574→1,800,610국면 ×1.95 · 칭웅 패배 증명 ×1.42 · 작은 증명 불변)
+        //  메모리: ttLo/ttHi/ttPn/ttDn/ttWork 5개 Int32Array × 2097152칸 × 4B
+        TT_BUCKETS: 524288,
+        TT_MASK: 524287,
         ttLo: null, ttHi: null, ttPn: null, ttDn: null, ttWork: null, ttUsed: 0,
         TT_PACK: 67108864,
         TT_CAP: 67108863,
