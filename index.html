@@ -4389,6 +4389,13 @@
         const rPn = RS.rootPn, rDn = RS.rootDn;
         let guard = 0, stallRoot = 0;
         RS.noProgress = false;
+        // [17차 V17] 루트 후보별 소모 국면(rootEff) + 후보별 최소 탐침 하한(probe floor)
+        //  · 후보 수(rc)가 6 이하일 때만: nodeCap 의 5% 를 후보별 최소 탐침 하한으로 보장,
+        //    1회 탐침은 12,000국면 슬라이스로 자른다. 후보가 많으면 기존 df-pn 집중을 유지한다.
+        var __pCap = (RS.capCeiling > 0 && RS.capCeiling < RS.hardCap) ? RS.capCeiling : RS.nodeCap;
+        var __pFloor = (rc <= 6) ? Math.max(0, Math.floor(__pCap * 0.05)) : 0;
+        var __pSliceMax = 12000;
+        if (!RS.rootEff || RS.rootEff.length !== rc) RS.rootEff = new Int32Array(rc);
         while (!RS.timedOut) {
           if (++guard > 400000) break;
           let rootPn = INF, maxPn = 0, open = 0;
@@ -4414,17 +4421,56 @@
           let thPn, thDn;
           if (rDn[bestI] <= rPn[bestI]) { thDn = bound; thPn = UNB; }
           else { thPn = bound; thDn = UNB; }
+          // [17차 V17] 최소 탐침: 아직 하한 미만으로 탐색된 미증명 후보가 있으면 그 후보를 먼저 짧게 파고든다
+          //  (pn/dn 이 탐색 전 초깃값에 머문 후보가 점수식 1위로 뽑히는 것을 막는다 — 의미: 예산 배분만 변경)
+          let __probeN = 0;
+          if (__pFloor > 0 && rc > 1) {
+            let lowI = -1, lowE = __pFloor;
+            for (let i = 0; i < rc; i++) {
+              if (rPn[i] <= 0) continue;
+              if (RS.rootEff[i] < lowE) { lowE = RS.rootEff[i]; lowI = i; }
+            }
+            if (lowI >= 0) {
+              if (lowI !== bestI) {
+                bestI = lowI;
+                const kp = rPn[lowI], kd = rDn[lowI];
+                const kj = kp < kd ? kp : kd;
+                let bj = kj < UNB ? Math.floor(kj * 1.25) + 1 : UNB;
+                if (bj > UNB) bj = UNB;
+                if (bj <= kj) bj = (kj + 1 < UNB) ? kj + 1 : UNB;
+                if (kd <= kp) { thDn = bj; thPn = UNB; } else { thPn = bj; thDn = UNB; }
+              }
+              __probeN = Math.min(__pSliceMax, __pFloor - RS.rootEff[lowI]);
+              if (__probeN < 1) __probeN = 1;
+            }
+          }
           const prevPn = rPn[bestI], prevDn = rDn[bestI];
           const wid = RS.rootWid[bestI], dest = RS.rootDest[bestI];
           const h1base = RS.h1 ^ RGE.zn1[RS.startNode], h2base = RS.h2 ^ RGE.zn2[RS.startNode];
           RS.h1 = h1base ^ RGE.zn1[dest] ^ RGE.z1[wid];
           RS.h2 = h2base ^ RGE.zn2[dest] ^ RGE.z2[wid];
+          const __n0 = RS.nodes;
+          const __sc0 = RS.sliceCap;
+          if (__probeN > 0) RS.sliceCap = Math.min(__sc0, __n0 + __probeN);
           rsApply(wid);
           rsSolve(dest, 0, thPn, thDn);
           rsUndo(wid);
           RS.h1 = h1base ^ RGE.zn1[RS.startNode];
           RS.h2 = h2base ^ RGE.zn2[RS.startNode];
-          if (RS.timedOut) break;
+          if (RS.timedOut) {
+            const __hitSlice = (__probeN > 0 && RS.nodes < RS.nodeCap && RS.nodes >= RS.sliceCap && RS.sliceCap < RGE.INF);
+            RS.sliceCap = __sc0;
+            if (__hitSlice) {
+              // 탐침 슬라이스 소진: 전체 탐색 종료가 아니라 이 후보 탐침만 잠시 멈추고 다음 후보로
+              RS.rootEff[bestI] += RS.nodes - __n0;
+              RS.timedOut = false;
+              if (RS.progHook) RS.progHook();
+              continue;
+            }
+            break;
+          }
+          RS.sliceCap = __sc0;
+          RS.rootEff[bestI] += RS.nodes - __n0;
           rPn[bestI] = RS.rPn; rDn[bestI] = RS.rDn;
           if (RS.progHook) RS.progHook(); // [13차 Worker] 루트 1회전마다 진행 알림(훅이 시간 간격 조절)
           if (RS.rPn === prevPn && RS.rDn === prevDn) { if (++stallRoot > 24) { RS.noProgress = true; break; } } else stallRoot = 0;
@@ -4722,6 +4768,7 @@
           }
         }
         RS.noProgress = false;
+        RS.rootEff = new Int32Array(n); // [17차 V17] 루트 후보별 소모 국면
         return { done: false };
       }
 
